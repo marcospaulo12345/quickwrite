@@ -1,0 +1,15 @@
+# Rust build artifacts
+target/
+**/target/
+
+# Node / frontend (future Phase 2)
+node_modules/
+dist/
+
+# Editor / OS clutter
+.DS_Store
+*.swp
+*~
+.env
+.env.local
+
