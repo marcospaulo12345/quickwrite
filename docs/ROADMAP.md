@@ -1,6 +1,6 @@
 # Roadmap — QuickWrite (MVP v0.1)
 
-**Status:** Fases 0 e 1 aprovadas e concluídas (2026-12-15 — ver [PHASE1_REPORT.md](PHASE1_REPORT.md)). Próximo passo: `/grill-me` da Fase 2 (Fundação Tauri 2 + Rust + React/TS).
+**Status:** Fases 0, 1 e 2 aprovadas e concluídas (2026-12-15 — **17,5–17,6 MB RSS idle** via arquitetura de 2 processos). Próximo passo: `/grill-me` da Fase 3 (Núcleo de texto, provedores de IA e benchmark local).
 
 **Regra de execução:** cada entrega deve seguir [GRILLING_WORKFLOW.md](GRILLING_WORKFLOW.md) (uma entrega pequena por vez, plano aprovado antes de editar/instalar, revisão de diff e testes reais executados).
 
@@ -28,15 +28,15 @@
 
 ---
 
-## Fase 2 — Fundação e arquitetura (Tauri 2 + Rust + React/TS)
+## Fase 2 — Fundação e arquitetura (Daemon Rust + Tauri 2 + React/TS)
 **Objetivo:** criar a estrutura limpa do aplicativo, controles de memória e pipeline de qualidade.
 *Dependência:* Fase 1 concluída e aprovada.
 
-- [ ] Inicializar projeto Tauri 2 (backend Rust + frontend React/TypeScript) com estrutura modular (`core`, `platform`, `providers`, `text`, `config`).
-- [ ] Configurar lint, formatação e testes automatizados (`cargo fmt`, `cargo clippy`, `cargo test`, ESLint/TypeScript).
-- [ ] Implementar ícone na barra superior (*tray*) + ciclo de vida **WebView sob demanda** (janela criada ao abrir Configurações e destruída ao fechar) e medir RSS em idle (meta ≤ 50 MB).
-- [ ] Implementar persistência de config XDG (`~/.config/quickwrite/config.toml`), integração com GNOME Keyring (`oo7`/Secret Service) e logger sanitizado com rotação em `~/.local/state/quickwrite/`.
-- [ ] **Portão de saída:** build de dev limpo, testes unitários de config/logs passando e medição real de RAM em idle ≤ 50 MB.
+- [x] Inicializar workspace Cargo (`quickwrite-core`, `quickwrite-daemon`, `src-tauri/quickwrite-settings`) + frontend React/TypeScript (`pnpm`/Vite) com estrutura modular (`core`, `platform`, `providers`, `text`, `config`, `secrets`, `logging`).
+- [x] Configurar lint, formatação e testes automatizados (`cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` 12/12, `tsc --noEmit`, `eslint .`).
+- [x] Implementar ícone na barra superior (`ksni` StatusNotifierItem) + instância única (Unix socket `0600`) + subprocesso Tauri 2 sob demanda (`quickwrite-settings`, encerra ao fechar no `X`), validando **17,5 MB RSS no boot** e **17,6 MB RSS pós-fechamento** (meta ≤ 50 MB).
+- [x] Implementar persistência não destrutiva de config XDG (`~/.config/quickwrite/config.toml`), `restore_token` (`0600`), integração com GNOME Keyring (`oo7`, roundtrip real validado) e logger sanitizado com rotação (máx. 5 arquivos) em `~/.local/state/quickwrite/logs/`.
+- [x] **Portão de saída:** revisão do diff e aprovação explícita pelo usuário antes de iniciar a Fase 3.
 
 ---
 

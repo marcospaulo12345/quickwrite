@@ -1,6 +1,6 @@
 # Riscos, mitigações e questões abertas — QuickWrite
 
-**Status:** Atualizado após a **Fase 1** (2026-12-15; ver evidências em [PHASE1_REPORT.md](PHASE1_REPORT.md)). Revisar novamente ao final da Fase 3.
+**Status:** Atualizado após a **Fase 2** (2026-12-15; arquitetura de 2 processos validada em **17,6 MB RSS**). Revisar novamente ao final da Fase 3.
 
 ---
 
@@ -13,7 +13,7 @@
 | **R-03** | **Race condition na restauração do clipboard ou roubo de foco (`wl-copy`)** | Baixa *(mitigado na Fase 1)* | Médio | **Resolvido na Fase 1:** substituído `wl-clipboard` por **`org.freedesktop.portal.Clipboard`** (zero roubo de foco, confirmação de colagem via `SelectionTransfer` em ~47 ms + buffer próprio em RAM para `session_is_owner=true`). | Permitir desativar restauração automática do clipboard via config caso algum app específico apresente atraso incomum após `SelectionTransfer`. |
 | **R-04** | **Falso positivo/negativo ao detectar "sem texto selecionado"** | Baixa *(mitigado na Fase 1)* | Médio | **Validado na Fase 1:** com `org.freedesktop.portal.Clipboard`, ausência de `SelectionOwnerChanged` após `Ctrl+C` (timeout ~350–400 ms) detecta seleção vazia sem tocar no clipboard e preservando o conteúdo anterior intacto. | Timeout de captura configurável em `config.toml` se algum app Electron pesado demorar mais que 350 ms para emitir `SelectionOwnerChanged`. |
 | **R-05** | **Qualidade insuficiente de modelos 3B–4B em `Melhorar prompt` (alucinar requisitos ou inflar texto)** | Média | Médio | Benchmark real na **Fase 3** com ≥ 15 casos; prompts de sistema estritos com exemplos concisos; mascaramento determinístico de código/URLs. | Testar múltiplos candidatos 3B–4B (`qwen2.5:3b`/`qwen3:4b`, `gemma3:4b`, PT/EN ~4B) e permitir uso opcional sob demanda de API externa gratuita (ex.: Groq) quando usuário desejar. |
-| **R-06** | **Pressão de RAM/VRAM (máquina com ~11/14 GiB usados + 4 GiB VRAM)** | Alta | Alto | Usar exclusivamente modelos 3B–4B Q4_K_M (~2–3 GiB VRAM); ativar `keep_alive` no Ollama para descarregar VRAM quando ocioso; destruir WebView Tauri ao fechar Configurações (meta ≤ 50 MB idle). | Reduzir janela de contexto (`num_ctx`) no Ollama (ex.: 2048–4096 tokens) e `keep_alive` mais curto (ex.: `2m`), garantindo que o modelo nunca transborde para RAM/swap. |
+| **R-06** | **Pressão de RAM/VRAM (máquina com ~11/14 GiB usados + 4 GiB VRAM)** | Média *(RAM do app mitigada na Fase 2; VRAM pendente Fase 3)* | Alto | **RAM do app resolvida na Fase 2:** arquitetura de 2 processos (`quickwrite` daemon Rust puro + `quickwrite-settings` Tauri 2 sob demanda) mediu **17,5 MB RSS no boot e 17,6 MB após fechar Configurações** (vs. 270 MB em processo único). Para VRAM (Fase 3): usar modelos 3B–4B Q4_K_M (~2–3 GiB VRAM) + `keep_alive` no Ollama. | Reduzir janela de contexto (`num_ctx`) no Ollama (ex.: 2048–4096 tokens) e `keep_alive` mais curto (ex.: `2m`), garantindo que o modelo nunca transborde para RAM/swap. |
 | **R-07** | **Vazamento de privacidade em APIs externas gratuitas (treino de modelo ou envio acidental)** | Baixa (com controles) | Alto | Local/offline por padrão; **zero fallback silencioso** (consentimento explícito via notificação); HTTPS obrigatório; aviso claro sobre termos do provedor (ex.: Gemini Free Tier pode treinar fora de EEA/UK; Groq não treina no plano gratuito). | Usuário pode manter provedor externo desabilitado (`enabled = false`), operando 100% offline. |
 | **R-08** | **Mudança de rate limits ou descontinuação de tiers gratuitos de APIs** | Alta | Baixo | Adaptador genérico OpenAI-compatible (sem dependência de um único fornecedor) e modelo local como motor principal. | Trocar URL/modelo/chave nas Configurações para outro provedor OpenAI-compatible sem alterar código. |
 | **R-09** | **Acoplamento do `.desktop` / App ID no `GlobalShortcuts` portal em modo dev vs. `.deb`** | Baixa *(validado na Fase 1)* | Médio | **Validado na Fase 1:** `io.github.marcospaulo12345.QuickWrite.desktop` em `~/.local/share/applications/` + `ashpd::register_host_app` funcionou no GNOME 50. Na Fase 2, validar comportamento de `ListShortcuts`/`BindShortcuts` entre reinícios para evitar diálogo desnecessário de atalhos. | Documentar script/make target de instalação do `.desktop` de dev e conferir `.desktop` em `/usr/share/applications/` no `.deb`. |
@@ -30,9 +30,11 @@
 4. **Detecção de terminal e troca de foco (AT-SPI2):** ✅ fechado — AT-SPI2 não detectou Antigravity nem `ptyxis` com `toolkit-accessibility = false`; formalizado o modo explícito de clipboard ([D-012](DECISIONS.md)).
 5. **Notificações com ações:** ✅ resolvido — GNOME Shell 50 entregou `action_id = "send_cloud"` ao clicar no botão da notificação.
 
-### A observar na Fase 2 (Fundação Tauri 2)
-6. **Reutilização de bindings no `GlobalShortcuts` entre reinícios:** confirmar na Fase 2 se `ListShortcuts` / `BindShortcuts` no `xdg-desktop-portal-gnome` 50 evita reexibir diálogo ao reiniciar o app Tauri.
-7. **Memória RSS em idle com Tauri 2:** validar empiricamente na Fase 2 que destruir a janela WebView de Configurações mantém o processo Rust + tray em **≤ 50 MB RSS**.
+### Resolvidas na Fase 2 (2026-12-15)
+7. **Memória RSS em idle com Tauri 2:** ✅ resolvido — processo único Tauri 2 reteve 270 MB pós-fechamento (`WebKitNetworkProcess` + NVIDIA EGL); a separação aprovada em daemon Rust puro (`ksni`) + subprocesso `quickwrite-settings` atingiu **17,5 MB RSS no boot e 17,6 MB após fechar Configurações** (0 processos WebKit residuais, bem abaixo da meta de 50 MB).
+
+### A observar na Fase 4 / Fase 6
+6. **Reutilização de bindings no `GlobalShortcuts` entre reinícios:** confirmar na Fase 4 (ao migrar `poc/wayland-probe` para `quickwrite-daemon`) se `ListShortcuts` / `BindShortcuts` no `xdg-desktop-portal-gnome` 50 evita reexibir diálogo ao reiniciar o daemon e confirmar empacotamento dos 2 binários no `.deb` na Fase 6.
 
 ### A resolver na Fase 3 (Benchmark local na RTX 3050 4 GiB)
 8. **Escolha do modelo padrão (D-006):** entre `qwen2.5:3b`, `qwen3:4b`, `gemma3:4b` e modelos especializados PT-BR/EN (~4B), qual entrega o melhor equilíbrio entre latência (mediana ≤ 3 s), uso de VRAM (≤ 3,2 GiB sem spill para RAM) e fidelidade nas 3 operações?

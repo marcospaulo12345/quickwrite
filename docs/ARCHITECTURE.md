@@ -1,33 +1,41 @@
 # QuickWrite — Arquitetura (MVP v0.1)
 
-**Status:** Arquitetura consolidada após descoberta (`/grill-me` em 2026-12-14) e **validada na Fase 1** (prova técnica no Ubuntu 26.04 / GNOME 50 Wayland em 2026-12-15; detalhes em [PHASE1_REPORT.md](PHASE1_REPORT.md)).
+**Status:** Arquitetura consolidada após descoberta (`/grill-me` em 2026-12-14), **validada na Fase 1** (Wayland/GNOME 50 em 2026-12-15; [PHASE1_REPORT.md](PHASE1_REPORT.md)) e **refinada/validada na Fase 2** (workspace de 2 processos em 2026-12-15, atingindo **17,6 MB RSS** em idle antes e depois de abrir Configurações).
 
 ---
 
 ## 1. Visão geral
 
-O QuickWrite é estruturado como um **aplicativo desktop Tauri 2 centrado no backend Rust**, projetado para operar em segundo plano com baixo consumo de RAM (≤ 50 MB RSS em idle). A interface web (React + TypeScript em WebKitGTK) **não permanece aberta em memória**: a janela de Configurações é instanciada sob demanda a partir do ícone da barra superior e destruída ao fechar.
+O QuickWrite é estruturado como um **Cargo Workspace de 3 crates com arquitetura de 2 processos no mesmo pacote `.deb`**, garantindo consumo ultrabaixo em segundo plano (**17,5–17,6 MB RSS medidos em idle**, meta ≤ 50 MB):
+
+1. **`crates/quickwrite-core` (lib compartilhada):** configuração XDG não destrutiva, validação HTTPS/loopback, GNOME Keyring (`oo7`), logs sanitizados com rotação, contratos de plataforma/IA/texto (zero GTK/WebKit).
+2. **`crates/quickwrite-daemon` (binário residente `quickwrite`):** processo Rust puro (linka apenas `libc`/`libm`/`libgcc_s`) responsável pelo tray (`ksni` StatusNotifierItem via D-Bus), instância única via Unix socket (`$XDG_RUNTIME_DIR/quickwrite.sock`), Portais XDG e núcleo de execução.
+3. **`src-tauri/` (binário sob demanda `quickwrite-settings`):** janela de Configurações em **Tauri 2 + React + TypeScript** lançada pelo daemon sob demanda e **encerrada por completo (`exit(0)`)** ao fechar no `X`, permitindo que o kernel Linux libere **100%** do WebKitGTK (`WebKitWebProcess`, `WebKitNetworkProcess`) e do contexto NVIDIA EGL.
 
 ```mermaid
 flowchart TB
     User["Usuário (Teclado)"] -->|Atalho global| PortalGS["GNOME 50 / xdg-desktop-portal\n(GlobalShortcuts)"]
     PortalGS -->|Sinal Activated via D-Bus| Core["Orquestrador (Rust)"]
 
-    subgraph App["QuickWrite (Tauri 2 — Processo Rust em background)"]
-        Tray["Tray / AppIndicator\n(Status + Menu)"]
+    subgraph Daemon["quickwrite (Daemon Rust puro — ~17,6 MB RSS idle)"]
+        Tray["Tray D-Bus (ksni)\n(Status + Menu)"]
+        Ipc["Instância Única\n(Unix Socket 0600)"]
         Core
         Mask["Pré/Pós-processador\n(Máscara ``` e URLs + Validação)"]
-        Router["Roteador de Provedores IA\n(Trait AIProvider)"]
-        Cfg["Config Store (TOML XDG)\n+ Secret Store (GNOME Keyring)"]
-        Log["Logger Sanitizado\n(Apenas Metadados)"]
-        Win["Janela Configurações (React/TS)\n(Criada sob demanda / destruída ao fechar)"]
+        Router["Roteador de Provedores IA\n(Trait AiProvider)"]
+        Cfg["quickwrite-core\nConfig TOML + Keyring (oo7) + Logs"]
     end
 
-    Tray -->|Abrir Config| Win
-    Win -->|Comandos Tauri IPC| Cfg
+    subgraph SettingsProc["quickwrite-settings (Subprocesso Tauri 2 + React/TS — sob demanda)"]
+        Win["Janela Configurações\n(Encerra ao fechar no X → 0 MB RAM)"]
+    end
+
+    Tray -->|spawn subprocesso| Win
+    Ipc -->|2ª instância abre Config| Win
+    Win -->|Tauri IPC + quickwrite-core| Cfg
     Core --> Mask
     Core --> Router
-    Core --> Log
+    Core --> Cfg
 
     Core -->|Injeção Ctrl+C / Ctrl+V| PortalRD["xdg-desktop-portal\n(RemoteDesktop + libei / restore_token)"]
     Core -->|Leitura/Escrita Zero-Focus-Steal| Clip["xdg-desktop-portal\n(org.freedesktop.portal.Clipboard)"]
@@ -50,9 +58,10 @@ flowchart TB
 | **Pré/Pós-processador de Texto** | Rust puro (testável isoladamente) | Aplica limite máximo de caracteres, extrai blocos `` ```...``` `` e URLs para placeholders imutáveis (`[[QW_BLOCK_N]]`, `[[QW_URL_N]]`), valida integridade dos placeholders e de `` `inline code` `` na resposta, remove ruído de borda se aplicável e restaura conteúdo byte a byte. |
 | **Camada de Provedores IA** | Rust (`reqwest`, trait `AiProvider`) | Abstrai provedores atrás de um contrato único: (1) **OllamaProvider** (API nativa `/api/chat` com `keep_alive` e timeout); (2) **OpenAiCompatProvider** (cobre `llama-server` local em HTTP loopback e APIs externas gratuitas exigindo HTTPS). |
 | **Notificações Interativas** | Rust (`notify-rust` / D-Bus `org.freedesktop.Notifications`) | Exibe avisos discretos (sem seleção, erro, timeout, fallback clipboard) e notificações com **botão de ação explícita** (ex.: *"Ollama indisponível. Enviar para [Provedor]?"* com ações *Enviar* / *Cancelar*, e ação para restaurar original no clipboard). |
-| **Configuração e Segredos** | Rust (`toml`, `serde`, `oo7` ou `keyring`) | Lê/grava `~/.config/quickwrite/config.toml` (sem segredos) e salva/recupera API keys e `restore_token` no GNOME Keyring (Secret Service) / armazenamento local protegido. |
-| **Tray e UI sob demanda** | Tauri 2 Tray + React + TypeScript | Ícone na barra superior com estado (`Local`, `Processando`, `Nuvem ativa`, `Erro`) e menu rápido (`Configurações`, `Restaurar último original`, `Sair`). Janela React/TS de Configurações instanciada apenas quando solicitada e destruída no evento de fechamento. |
-| **Logger Sanitizado** | Rust (`tracing` + `tracing-subscriber` com rotação) | Grava apenas metadados em `~/.local/state/quickwrite/` (timestamp, operação, provedor, latência ms, contagem de chars, status/tipo de erro). Proibido por contrato logar texto de entrada, saída da IA ou headers/chaves. |
+| **Configuração e Segredos** | `quickwrite-core` (`toml`, `serde`, `url`, `oo7`) | Lê/grava `~/.config/quickwrite/config.toml` de forma não destrutiva (sem segredos; valida HTTPS em externos e loopback em HTTP local). Salva API keys **exclusivamente no GNOME Keyring** via `oo7` (Rust puro, sem `libsecret-dev`) atrás de trait `SecretStore`; salva `restore_token` em `~/.local/state/quickwrite/restore_token` (`0600`). |
+| **Tray e Instância Única** | `quickwrite-daemon` (`ksni` + Unix socket `$XDG_RUNTIME_DIR/quickwrite.sock`) | Ícone "Q" na barra superior via D-Bus StatusNotifierItem puro (zero GTK/WebKit) com status e menu (*Abrir Configurações*, *Sair*). Uma 2ª invocação de `quickwrite` sinaliza o daemon via socket `0600` para abrir Configurações e encerra imediatamente. |
+| **UI de Configurações sob demanda** | `src-tauri/` (`quickwrite-settings`: Tauri 2 + `tauri-plugin-single-instance` + React/TypeScript) | Subprocesso lançado pelo daemon apenas ao abrir Configurações; ao fechar no `X`, o processo encerra totalmente devolvendo 100% da memória WebKitGTK/GPU ao sistema operacional. |
+| **Logger Sanitizado** | `quickwrite-core` (`tracing` + `tracing-subscriber` + `tracing-appender`) | Rotação diária em `~/.local/state/quickwrite/logs/` retendo no máximo **5 arquivos**. Grava apenas metadados via struct tipada `AuditEvent` — proibido por sistema de tipos logar texto de entrada, saída da IA ou credenciais. |
 
 ---
 
@@ -141,7 +150,7 @@ TransformResponse {
 
 ## 5. Limites arquiteturais e gestão de memória
 
-- **Janela WebView sob demanda:** a janela Tauri de Configurações inicia **não criada** (`visible: false` / criação dinâmica via `WebviewWindowBuilder` ao clicar em *Configurações* no tray) e é **destruída** no fechamento, mantendo apenas o runtime Rust + tray em memória (meta ≤ 50 MB RSS em idle).
+- **Isolamento de WebView por processo (validado na Fase 2):** no Linux/NVIDIA, abrir uma WebView WebKitGTK em processo único retém ~270 MB RSS mesmo após `window.destroy()` (contexto EGL + `WebKitNetworkProcess`). Separar o daemon residente `quickwrite` (Rust puro + `ksni`, **17,5–17,6 MB RSS**) do subprocesso `quickwrite-settings` (Tauri 2 + React/TS, que encerra ao fechar no `X`) garante devolução de **100%** dos ~490 MB de WebKitGTK/GPU ao fechar Configurações.
 - **Zero dependências privilegiadas em runtime:** toda interação com o compositor ocorre via D-Bus do usuário (`xdg-desktop-portal`, `Notifications`, `Secret Service`).
 - **Compatibilidade futura:** a separação em traits (`ShortcutBackend`, `InputBackend`, `ClipboardBackend`, `AiProvider`) permite adicionar outros compositores Wayland, X11 ou outros sistemas operacionais no futuro sem reescrever o núcleo nem a UI React/TS.
 
