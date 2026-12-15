@@ -1,0 +1,19 @@
+[package]
+name = "quickwrite-core"
+version = "0.1.0"
+description = "Shared non-UI core logic for QuickWrite (config, secrets, logging, contracts)"
+authors = ["Marcos Paulo"]
+edition = "2024"
+publish = false
+
+[dependencies]
+oo7 = { version = "0.7", default-features = false, features = ["tokio", "native_crypto"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2"
+

@@ -1,0 +1,18 @@
+[package]
+name = "quickwrite-daemon"
+version = "0.1.0"
+description = "Lightweight pure-Rust background daemon and StatusNotifierItem tray for QuickWrite"
+authors = ["Marcos Paulo"]
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "quickwrite"
+path = "src/main.rs"
+
+[dependencies]
+ksni = "0.3"
+quickwrite-core = { path = "../quickwrite-core" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "process", "signal", "sync", "io-util", "time"] }
+tracing = "0.1"
+

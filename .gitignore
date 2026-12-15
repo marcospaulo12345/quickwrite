@@ -6,6 +6,9 @@ target/
 node_modules/
 dist/
 
+# Tauri generated schemas
+src-tauri/gen/schemas/
+
 # Editor / OS clutter
 .DS_Store
 *.swp

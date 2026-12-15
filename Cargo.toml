@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/quickwrite-core",
+    "crates/quickwrite-daemon",
+    "src-tauri",
+]
+exclude = [
+    "poc/wayland-probe",
+]
+
