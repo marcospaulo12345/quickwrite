@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=QuickWrite (Phase 1 Probe)
+Comment=Technical feasibility probe for QuickWrite on GNOME 50 Wayland
+Exec=/home/marcos/pessoal/quickwrite/poc/wayland-probe/target/debug/wayland-probe
+Terminal=true
+Categories=Utility;
+StartupWMClass=io.github.marcospaulo12345.QuickWrite
+
