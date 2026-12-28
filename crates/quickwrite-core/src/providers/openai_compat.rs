@@ -12,11 +12,13 @@ use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 
 use crate::config::{ProviderConfig, is_remote_url, validate_url_policy};
+use crate::core::Operation;
 use crate::providers::prompts::{default_temperature, system_prompt, wrap_user_text};
 use crate::providers::{AiProvider, BoxFuture, ProviderError, TransformRequest, TransformResponse};
-use crate::secrets::{PROVIDER_API_KEY_NAME, SecretStore};
+use crate::secrets::{PROVIDER_API_KEY_NAME, SecretError, SecretStore};
 
 #[derive(Debug, Serialize)]
 struct ChatCompletionRequest<'a> {
@@ -50,6 +52,177 @@ struct ChatChoiceMessage {
     content: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct ModelsListResponse {
+    #[serde(default)]
+    data: Vec<ModelListEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelListEntry {
+    id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionTestResult {
+    pub model_id: String,
+    pub latency_ms: u64,
+    pub sample_ok: bool,
+}
+
+struct EphemeralSecretStore {
+    api_key: String,
+}
+
+impl SecretStore for EphemeralSecretStore {
+    fn set_secret<'a>(
+        &'a self,
+        _key: &'a str,
+        _value: &'a str,
+    ) -> BoxFuture<'a, Result<(), SecretError>> {
+        Box::pin(async {
+            Err(SecretError::Backend(
+                "ephemeral store is read-only".to_owned(),
+            ))
+        })
+    }
+
+    fn get_secret<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, SecretError>> {
+        let matched = key == PROVIDER_API_KEY_NAME;
+        let val = self.api_key.clone();
+        Box::pin(async move { Ok(if matched { Some(val) } else { None }) })
+    }
+
+    fn delete_secret<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<(), SecretError>> {
+        Box::pin(async {
+            Err(SecretError::Backend(
+                "ephemeral store is read-only".to_owned(),
+            ))
+        })
+    }
+}
+
+fn map_error_status(status: StatusCode, headers: &reqwest::header::HeaderMap) -> ProviderError {
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::AuthFailed {
+            status: status.as_u16(),
+        },
+        StatusCode::NOT_FOUND => ProviderError::ModelNotFound,
+        StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited {
+            retry_after_secs: headers
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok()),
+        },
+        s if s.is_client_error() => ProviderError::BadRequest { status: s.as_u16() },
+        s if s.is_server_error() => ProviderError::ServerError { status: s.as_u16() },
+        other => ProviderError::InvalidResponse {
+            reason: format!("unexpected HTTP status {}", other.as_u16()),
+        },
+    }
+}
+
+fn build_http_client() -> Result<reqwest::Client, ProviderError> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("QuickWrite/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|err| ProviderError::InvalidConfig(format!("HTTP client init failed: {err}")))
+}
+
+/// Fetches the sorted list of model IDs exposed by `GET <base_url>/models` (0 inference tokens).
+pub async fn fetch_available_models(
+    base_url: &str,
+    api_key: &str,
+    timeout_ms: u64,
+) -> Result<Vec<String>, ProviderError> {
+    let trimmed_url = base_url.trim();
+    validate_url_policy(trimmed_url, true)
+        .map_err(|err| ProviderError::InvalidConfig(err.to_string()))?;
+
+    let trimmed_key = api_key.trim();
+    if trimmed_key.is_empty() {
+        return Err(ProviderError::MissingApiKey);
+    }
+
+    let endpoint = format!("{}/models", trimmed_url.trim_end_matches('/'));
+    let client = build_http_client()?;
+
+    let call = async {
+        let response = client
+            .get(&endpoint)
+            .bearer_auth(trimmed_key)
+            .send()
+            .await
+            .map_err(|err| OpenAiCompatProvider::classify_reqwest_error(&err))?;
+
+        let status = response.status();
+        if !status.is_success() {
+            return Err(map_error_status(status, response.headers()));
+        }
+
+        let parsed: ModelsListResponse = response
+            .json()
+            .await
+            .map_err(|err| OpenAiCompatProvider::classify_reqwest_error(&err))?;
+
+        let mut ids: Vec<String> = parsed
+            .data
+            .into_iter()
+            .map(|entry| entry.id.trim().to_owned())
+            .filter(|id| !id.is_empty())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        Ok(ids)
+    };
+
+    match tokio::time::timeout(Duration::from_millis(timeout_ms), call).await {
+        Ok(res) => res,
+        Err(_) => Err(ProviderError::Timeout { timeout_ms }),
+    }
+}
+
+/// Performs an explicit user-triggered connection test against `/chat/completions` using a minimal
+/// non-sensitive sample (`"Olá mundo"`) to verify HTTPS, credentials, model ID, and real latency.
+pub async fn test_provider_connection(
+    mut config: ProviderConfig,
+    api_key: &str,
+    timeout_ms: u64,
+) -> Result<ConnectionTestResult, ProviderError> {
+    let trimmed_key = api_key.trim();
+    if trimmed_key.is_empty() {
+        return Err(ProviderError::MissingApiKey);
+    }
+
+    // User explicitly pressed "Testar conexão" in Settings.
+    config.privacy_acknowledged = true;
+    let store: Arc<dyn SecretStore> = Arc::new(EphemeralSecretStore {
+        api_key: trimmed_key.to_owned(),
+    });
+    let provider = OpenAiCompatProvider::new(config, store)?;
+
+    let response = provider
+        .transform(TransformRequest {
+            operation: Operation::TranslatePtEn,
+            masked_text: "Olá mundo".to_owned(),
+            placeholder_prefix: "QW".to_owned(),
+            timeout_ms,
+            cancel_token: CancellationToken::new(),
+        })
+        .await?;
+
+    Ok(ConnectionTestResult {
+        model_id: response.model_id,
+        latency_ms: response.latency_ms,
+        sample_ok: !response.output_text.trim().is_empty(),
+    })
+}
+
 pub struct OpenAiCompatProvider {
     config: ProviderConfig,
     provider_id: String,
@@ -80,13 +253,7 @@ impl OpenAiCompatProvider {
             }
         };
 
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("QuickWrite/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|err| {
-                ProviderError::InvalidConfig(format!("HTTP client init failed: {err}"))
-            })?;
+        let client = build_http_client()?;
 
         Ok(Self {
             config,
@@ -118,13 +285,6 @@ impl OpenAiCompatProvider {
                 kind: "transport_error",
             }
         }
-    }
-
-    fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
-        headers
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.trim().parse::<u64>().ok())
     }
 
     async fn execute_http_call(
@@ -161,20 +321,7 @@ impl OpenAiCompatProvider {
 
         let status = response.status();
         if !status.is_success() {
-            return Err(match status {
-                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::AuthFailed {
-                    status: status.as_u16(),
-                },
-                StatusCode::NOT_FOUND => ProviderError::ModelNotFound,
-                StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited {
-                    retry_after_secs: Self::parse_retry_after(response.headers()),
-                },
-                s if s.is_client_error() => ProviderError::BadRequest { status: s.as_u16() },
-                s if s.is_server_error() => ProviderError::ServerError { status: s.as_u16() },
-                other => ProviderError::InvalidResponse {
-                    reason: format!("unexpected HTTP status {}", other.as_u16()),
-                },
-            });
+            return Err(map_error_status(status, response.headers()));
         }
 
         let payload: ChatCompletionResponse = response
@@ -645,5 +792,48 @@ mod tests {
         };
         let err = provider2.transform(req).await.unwrap_err();
         assert!(matches!(err, ProviderError::Cancelled));
+    }
+
+    #[tokio::test]
+    async fn fetches_models_and_runs_connection_test_against_mock() {
+        let (base_url, _, rx) = spawn_mock_server(MockHttpReply {
+            status_line: "200 OK",
+            extra_headers: "",
+            body: r#"{"data":[{"id":"qwen/qwen3.8-27b"},{"id":"openai/gpt-oss-120b"},{"id":"openai/gpt-oss-120b"}]}"#
+                .to_owned(),
+            delay_ms: 0,
+        })
+        .await;
+
+        let models = fetch_available_models(&base_url, "gsk_models_key", 5_000)
+            .await
+            .unwrap();
+        assert_eq!(models, vec!["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]);
+        let captured = rx.await.unwrap();
+        assert!(captured.request_line.starts_with("GET /openai/v1/models "));
+        assert!(
+            captured
+                .headers_lower
+                .contains("authorization: bearer gsk_models_key")
+        );
+
+        let err = fetch_available_models("http://api.groq.com/openai/v1", "gsk_k", 5_000)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ProviderError::InvalidConfig(_)));
+
+        let (conn_url, _, _rx2) = spawn_mock_server(MockHttpReply {
+            status_line: "200 OK",
+            extra_headers: "",
+            body: r#"{"choices":[{"message":{"content":"Hello world"},"finish_reason":"stop"}]}"#
+                .to_owned(),
+            delay_ms: 0,
+        })
+        .await;
+        let result = test_provider_connection(test_config(conn_url, false), "gsk_conn_key", 5_000)
+            .await
+            .unwrap();
+        assert!(result.sample_ok);
+        assert_eq!(result.model_id, "llama-3.3-70b-versatile");
     }
 }

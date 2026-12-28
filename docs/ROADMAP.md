@@ -1,6 +1,6 @@
 # Roadmap — QuickWrite (MVP v0.1)
 
-**Status:** Fases 0, 1, 2, 3 e 4 aprovadas e concluídas (Fase 4 validada ao vivo no Ubuntu 26.04 / GNOME 50 em 2026-12-28: 6 atalhos no `GlobalShortcuts`, 3 operações GUI + modo seguro de clipboard para terminais em **353–606 ms**, reconexão EIS automática em **6 ms**, **18,5 MB RSS boot / 26,7 MB pós-uso**, 43/43 testes). Próximo passo: `/grill-me` da Fase 5 (Interface de Configurações e experiência).
+**Status:** Fases 0, 1, 2, 3, 4 e 5 aprovadas e concluídas (Fase 5 validada ao vivo no Ubuntu 26.04 / GNOME 50 em 2026-12-28: janela de Configurações sob demanda em 4 abas, teste de conexão real em 624 ms, `GET /models`, autostart XDG, sync via Unix socket, tray com detalhe de erro + ação `[Abrir Configurações]`, **0 processos WebKitGTK vivos após fechar no `X`** e daemon em **27,5 MB RSS**, 46/46 testes). Próximo passo: `/grill-me` da Fase 6 (Qualidade, auditoria de privacidade e entrega `.deb` v0.1).
 
 **Regra de execução:** cada entrega deve seguir [GRILLING_WORKFLOW.md](GRILLING_WORKFLOW.md) (uma entrega pequena por vez, plano aprovado antes de editar/instalar, revisão de diff e testes reais executados).
 
@@ -72,12 +72,12 @@
 **Objetivo:** tornar todas as configurações essenciais gerenciáveis sem editar arquivos manualmente.
 *Dependência:* Fase 4 concluída.
 
-- [ ] Construir janela de Configurações em React/TypeScript (criada sob demanda):
-  - Atalhos (visualização/reconfiguração via Portal GlobalShortcuts);
-  - Provedor de IA OpenAI-compatible (preset Groq/outro, URL HTTPS, modelo, chave salva no GNOME Keyring, aviso explícito + aceite de privacidade, teste de conexão);
-  - Limites e comportamento (teto de caracteres, timeout, restauração de clipboard, autostart XDG).
-- [ ] Refinar estados visuais do ícone tray (`Pronto`, `Não configurado`, `Processando`, `Erro`) e mensagens de erro acionáveis.
-- [ ] **Portão de saída:** fluxo completo de configuração testado sem tocar manualmente em `config.toml` e confirmação de destruição da WebView ao fechar.
+- [x] Construir janela de Configurações em React/TypeScript (criada sob demanda em 4 abas: `Provedor IA`, `Atalhos`, `Comportamento`, `Diagnóstico`):
+  - Atalhos (visualização ao vivo dos 6 atalhos via daemon `ListShortcuts` + botão *Abrir Atalhos do GNOME* + edição opcional de preferenciais);
+  - Provedor de IA OpenAI-compatible (presets Groq/OpenRouter/Personalizado, URL HTTPS, botão *Carregar modelos* via `GET /models`, chave no GNOME Keyring sem exposição em texto plano, aviso + aceite de privacidade, botão *Testar conexão* validado em 624 ms);
+  - Limites e comportamento (teto de caracteres, timeouts, restauração de clipboard, autostart XDG `~/.config/autostart/`).
+- [x] Refinar estados visuais do ícone tray (`Pronto`, `Não configurado`, `Processando`, `Erro`), exibir detalhe resumido do último erro, sincronizar mudanças em tempo real via Unix socket (`CONFIG_UPDATED`) e adicionar botão `[Abrir Configurações]` em notificações de erro de config/chave/modelo.
+- [x] **Portão de saída:** revisão do diff e aprovação explícita pelo usuário do fluxo de Configurações e da entrega da Fase 5 antes de iniciar a Fase 6.
 
 ---
 

@@ -13,7 +13,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::core::Operation;
 
-pub use openai_compat::OpenAiCompatProvider;
+pub use openai_compat::{
+    ConnectionTestResult, OpenAiCompatProvider, fetch_available_models, test_provider_connection,
+};
 pub use pipeline::{PipelineError, PipelineResult, run_transform_pipeline};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

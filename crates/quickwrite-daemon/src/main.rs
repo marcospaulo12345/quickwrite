@@ -10,15 +10,19 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use ksni::TrayMethods;
-use quickwrite_core::config::{default_config_path, default_restore_token_path, load_or_create_at};
+use quickwrite_core::config::{
+    IPC_CMD_CONFIG_UPDATED, IPC_CMD_CONFIGURE_SHORTCUTS, IPC_CMD_GET_BOUND_SHORTCUTS,
+    IPC_CMD_OPEN_SETTINGS, default_config_path, default_restore_token_path, encode_bound_shortcuts,
+    load_or_create_at,
+};
 use quickwrite_core::core::{AppStatus, ShortcutAction};
 use quickwrite_core::logging::{default_log_dir, init_logging};
-use quickwrite_core::secrets::Oo7SecretStore;
-use tokio::sync::mpsc;
+use quickwrite_core::secrets::{Oo7SecretStore, PROVIDER_API_KEY_NAME, SecretStore};
+use tokio::sync::{mpsc, oneshot};
 
 use crate::ipc::{
-    CMD_OPEN_SETTINGS, bind_daemon_socket, default_socket_path, read_command,
-    try_notify_running_daemon,
+    bind_daemon_socket, default_socket_path, read_command_stream, try_notify_running_daemon,
+    write_reply,
 };
 use crate::notify::{DesktopNotifier, Notifier};
 use crate::orchestrator::{
@@ -26,23 +30,61 @@ use crate::orchestrator::{
 };
 use crate::tray::{DaemonCommand, QuickWriteTray};
 use crate::wayland::session::WaylandDesktopSession;
-use crate::wayland::shortcuts::start_shortcut_listener;
+use crate::wayland::shortcuts::{launch_gnome_keyboard_settings, start_shortcut_listener};
 
 struct TrayStatusSink {
     handle: Option<ksni::Handle<QuickWriteTray>>,
 }
 
 impl StatusSink for TrayStatusSink {
-    fn update_ui_state(&self, status: AppStatus, is_busy: bool, has_last_original: bool) {
+    fn update_ui_state(
+        &self,
+        status: AppStatus,
+        is_busy: bool,
+        has_last_original: bool,
+        detail: Option<String>,
+    ) {
         if let Some(handle) = self.handle.clone() {
             tokio::spawn(async move {
                 let _ = handle
                     .update(move |tray| {
-                        tray.set_ui_state(status, is_busy, has_last_original);
+                        tray.set_ui_state(status, is_busy, has_last_original, detail);
                     })
                     .await;
             });
         }
+    }
+}
+
+struct IpcRequest {
+    command: String,
+    reply_tx: oneshot::Sender<String>,
+}
+
+async fn compute_idle_status(
+    config_path: &std::path::Path,
+    secret_store: &dyn SecretStore,
+) -> (AppStatus, Option<String>) {
+    let loaded = load_or_create_at(config_path);
+    if loaded.warning.is_some() {
+        return (
+            AppStatus::ConfigWarning,
+            Some("config.toml inválido (mantido intacto)".to_owned()),
+        );
+    }
+    if !loaded.config.provider.is_ready_for_requests() {
+        return (
+            AppStatus::NotConfigured,
+            Some("Confirme privacidade em Configurações".to_owned()),
+        );
+    }
+    match secret_store.get_secret(PROVIDER_API_KEY_NAME).await {
+        Ok(Some(v)) if !v.trim().is_empty() => (AppStatus::Ready, None),
+        Ok(_) => (
+            AppStatus::NotConfigured,
+            Some("Cadastre sua chave de API em Configurações".to_owned()),
+        ),
+        Err(_) => (AppStatus::Ready, None),
     }
 }
 
@@ -71,21 +113,16 @@ async fn main() -> ExitCode {
 
     let config_path = default_config_path();
     let loaded_config = load_or_create_at(&config_path);
-    let initial_status = if loaded_config.warning.is_some() {
+    let secret_store: Arc<dyn SecretStore> = Arc::new(Oo7SecretStore::new());
+    let (initial_status, initial_detail) =
+        compute_idle_status(&config_path, secret_store.as_ref()).await;
+
+    if loaded_config.warning.is_some() {
         tracing::warn!(
             target: "quickwrite::config",
             path = %loaded_config.path.display(),
             "loaded fallback defaults due to invalid config file"
         );
-        AppStatus::ConfigWarning
-    } else if !loaded_config.config.provider.is_ready_for_requests() {
-        tracing::info!(
-            target: "quickwrite::config",
-            path = %loaded_config.path.display(),
-            created_default = loaded_config.created_default,
-            "configuration loaded (provider not yet acknowledged/configured)"
-        );
-        AppStatus::NotConfigured
     } else {
         tracing::info!(
             target: "quickwrite::config",
@@ -93,8 +130,7 @@ async fn main() -> ExitCode {
             created_default = loaded_config.created_default,
             "configuration loaded"
         );
-        AppStatus::Ready
-    };
+    }
 
     let listener = match bind_daemon_socket(&socket_path) {
         Ok(l) => l,
@@ -111,7 +147,8 @@ async fn main() -> ExitCode {
 
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<DaemonCommand>();
 
-    let tray = QuickWriteTray::new(initial_status, cmd_tx.clone());
+    let mut tray = QuickWriteTray::new(initial_status, cmd_tx.clone());
+    tray.set_ui_state(initial_status, false, false, initial_detail.clone());
     let tray_handle = match tray.spawn().await {
         Ok(handle) => Some(handle),
         Err(err) => {
@@ -131,7 +168,7 @@ async fn main() -> ExitCode {
 
     let wayland_session = Arc::new(WaylandDesktopSession::new(default_restore_token_path()));
 
-    // Forward GlobalShortcuts portal activations straight into DaemonCommand.
+    // Forward GlobalShortcuts portal activations straight into the event loop.
     let (shortcut_tx, mut shortcut_rx) = mpsc::unbounded_channel::<ShortcutAction>();
     let mut shortcut_handle = match start_shortcut_listener(
         &loaded_config.config.shortcuts,
@@ -146,7 +183,12 @@ async fn main() -> ExitCode {
                 error = %err,
                 "failed to initialize GlobalShortcuts portal"
             );
-            status_sink.update_ui_state(AppStatus::Error, false, false);
+            status_sink.update_ui_state(
+                AppStatus::Error,
+                false,
+                false,
+                Some("GlobalShortcuts indisponível".to_owned()),
+            );
             notifier.error(
                     "QuickWrite: Atalhos indisponíveis",
                     "Não foi possível registrar atalhos no GNOME (verifique o arquivo .desktop e tente 'Reconectar Portais').",
@@ -163,16 +205,20 @@ async fn main() -> ExitCode {
             error = %err,
             "failed to start RemoteDesktop + Clipboard portal session at startup"
         );
-        status_sink.update_ui_state(AppStatus::Error, false, false);
+        status_sink.update_ui_state(
+            AppStatus::Error,
+            false,
+            false,
+            Some("Portal Wayland pendente".to_owned()),
+        );
         notifier.error(
             "QuickWrite: Portal Wayland pendente",
             "Permissão de teclado/clipboard não concedida. Clique em 'Reconectar Portais' no ícone da barra superior.",
         );
     }
 
-    let secret_store = Arc::new(Oo7SecretStore::new());
     let provider_factory: Arc<dyn ProviderFactory> =
-        Arc::new(LiveProviderFactory::new(secret_store));
+        Arc::new(LiveProviderFactory::new(Arc::clone(&secret_store)));
 
     let orchestrator = Arc::new(Orchestrator::new(
         config_path.clone(),
@@ -190,23 +236,23 @@ async fn main() -> ExitCode {
         "quickwrite pure-Rust daemon started (0 WebKitGTK memory)"
     );
 
-    // Accept secondary-instance requests over Unix socket.
-    let ipc_tx = cmd_tx.clone();
+    // Accept secondary-instance and Settings UI IPC requests over the `0600` Unix socket.
+    let (ipc_req_tx, mut ipc_req_rx) = mpsc::unbounded_channel::<IpcRequest>();
     let ipc_task = tokio::spawn(async move {
         loop {
             match listener.accept().await {
                 Ok((stream, _)) => {
-                    if let Ok(Some(cmd)) = read_command(stream).await
-                        && cmd == CMD_OPEN_SETTINGS
-                    {
-                        tracing::info!(
-                            target: "quickwrite::lifecycle",
-                            "second instance detected via Unix socket; opening settings UI"
-                        );
-                        let _ = ipc_tx.send(DaemonCommand::OpenSettings {
-                            activation_token: None,
-                        });
-                    }
+                    let req_tx = ipc_req_tx.clone();
+                    tokio::spawn(async move {
+                        if let Ok((Some(command), stream)) = read_command_stream(stream).await {
+                            let (reply_tx, reply_rx) = oneshot::channel();
+                            if req_tx.send(IpcRequest { command, reply_tx }).is_ok()
+                                && let Ok(reply) = reply_rx.await
+                            {
+                                let _ = write_reply(stream, &reply).await;
+                            }
+                        }
+                    });
                 }
                 Err(err) => {
                     tracing::warn!(
@@ -238,6 +284,72 @@ async fn main() -> ExitCode {
                 tokio::spawn(async move {
                     orch.execute_action(action).await;
                 });
+            }
+            Some(ipc_req) = ipc_req_rx.recv() => {
+                match ipc_req.command.as_str() {
+                    IPC_CMD_OPEN_SETTINGS => {
+                        tracing::info!(
+                            target: "quickwrite::lifecycle",
+                            "second instance detected via Unix socket; opening settings UI"
+                        );
+                        launcher::spawn_settings_ui(None);
+                        let _ = ipc_req.reply_tx.send("OK".to_owned());
+                    }
+                    IPC_CMD_CONFIG_UPDATED => {
+                        let (status, detail) =
+                            compute_idle_status(&config_path, secret_store.as_ref()).await;
+                        status_sink.update_ui_state(
+                            status,
+                            false,
+                            orchestrator.has_last_original(),
+                            detail,
+                        );
+                        tracing::info!(
+                            target: "quickwrite::config",
+                            ?status,
+                            "synchronized daemon status after Settings UI update"
+                        );
+                        let _ = ipc_req.reply_tx.send("OK".to_owned());
+                    }
+                    IPC_CMD_GET_BOUND_SHORTCUTS => {
+                        let reply = if let Some(ref handle) = shortcut_handle {
+                            match handle.list_bound_shortcuts().await {
+                                Ok(list) => encode_bound_shortcuts(&list),
+                                Err(err) => {
+                                    tracing::warn!(
+                                        target: "quickwrite::shortcuts",
+                                        error = %err,
+                                        "failed listing bound shortcuts for Settings UI"
+                                    );
+                                    "[]".to_owned()
+                                }
+                            }
+                        } else {
+                            "[]".to_owned()
+                        };
+                        let _ = ipc_req.reply_tx.send(reply);
+                    }
+                    IPC_CMD_CONFIGURE_SHORTCUTS => {
+                        let result = if let Some(ref handle) = shortcut_handle {
+                            handle.open_configure_ui().await
+                        } else {
+                            launch_gnome_keyboard_settings().map(|()| "gnome_settings")
+                        };
+                        let reply = match result {
+                            Ok(mode) => format!("OK:{mode}"),
+                            Err(err) => format!("ERR:{err}"),
+                        };
+                        let _ = ipc_req.reply_tx.send(reply);
+                    }
+                    other => {
+                        tracing::debug!(
+                            target: "quickwrite::lifecycle",
+                            command = %other,
+                            "ignoring unknown Unix socket command"
+                        );
+                        let _ = ipc_req.reply_tx.send("ERR:unknown_command".to_owned());
+                    }
+                }
             }
             Some(cmd) = cmd_rx.recv() => {
                 match cmd {
@@ -278,24 +390,26 @@ async fn main() -> ExitCode {
                                 "failed to reconnect RemoteDesktop + Clipboard portal"
                             );
                         }
-                        let new_status = if !all_ok {
+                        let (new_status, new_detail) = if !all_ok {
                             notifier.error(
                                 "QuickWrite: Reconexão falhou",
                                 "Não foi possível reconectar os Portais Wayland.",
                             );
-                            AppStatus::Error
-                        } else if fresh_cfg.warning.is_some() {
-                            AppStatus::ConfigWarning
-                        } else if !fresh_cfg.config.provider.is_ready_for_requests() {
-                            AppStatus::NotConfigured
+                            (
+                                AppStatus::Error,
+                                Some("Falha ao reconectar Portais".to_owned()),
+                            )
                         } else {
+                            let (idle_status, idle_detail) =
+                                compute_idle_status(&config_path, secret_store.as_ref()).await;
                             notifier.info("QuickWrite", "Portais Wayland reconectados.");
-                            AppStatus::Ready
+                            (idle_status, idle_detail)
                         };
                         status_sink.update_ui_state(
                             new_status,
                             false,
                             orchestrator.has_last_original(),
+                            new_detail,
                         );
                     }
                     DaemonCommand::OpenSettings { activation_token } => {

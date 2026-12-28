@@ -1,3 +1,5 @@
+pub mod autostart;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +17,34 @@ pub const DEFAULT_CAPTURE_TIMEOUT_MS: u64 = 400;
 pub const DEFAULT_PROVIDER_NAME: &str = "Groq";
 pub const DEFAULT_PROVIDER_BASE_URL: &str = "https://api.groq.com/openai/v1";
 pub const DEFAULT_PROVIDER_MODEL: &str = "openai/gpt-oss-120b";
+
+pub const IPC_CMD_OPEN_SETTINGS: &str = "OPEN_SETTINGS";
+pub const IPC_CMD_CONFIG_UPDATED: &str = "CONFIG_UPDATED";
+pub const IPC_CMD_GET_BOUND_SHORTCUTS: &str = "GET_BOUND_SHORTCUTS";
+pub const IPC_CMD_CONFIGURE_SHORTCUTS: &str = "CONFIGURE_SHORTCUTS";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoundShortcutInfo {
+    pub id: String,
+    pub description: String,
+    pub trigger: String,
+}
+
+pub fn encode_bound_shortcuts(items: &[BoundShortcutInfo]) -> String {
+    serde_json::to_string(items).unwrap_or_else(|_| "[]".to_owned())
+}
+
+pub fn decode_bound_shortcuts(raw: &str) -> Vec<BoundShortcutInfo> {
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
+pub fn default_daemon_socket_path() -> PathBuf {
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(runtime_dir).join("quickwrite.sock");
+    }
+    PathBuf::from("/tmp").join(format!("quickwrite-{}.sock", std::process::id()))
+}
 
 #[derive(Debug, Error)]
 pub enum ConfigError {

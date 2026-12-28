@@ -16,10 +16,10 @@
       {
         "label": "settings",
         "title": "QuickWrite — Configurações",
-        "width": 640,
-        "height": 540,
-        "minWidth": 480,
-        "minHeight": 400,
+        "width": 680,
+        "height": 580,
+        "minWidth": 520,
+        "minHeight": 460,
         "center": true,
         "resizable": true
       }

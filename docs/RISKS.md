@@ -1,6 +1,6 @@
 # Riscos, mitigações e questões abertas — QuickWrite
 
-**Status:** Atualizado após a **Fase 4** (2026-12-28; integração ponta a ponta validada ao vivo no GNOME 50: 353–606 ms, reconexão EIS automática em 6 ms, 18,5 MB RSS boot / 26,7 MB pós-uso). Revisar novamente ao final da Fase 5/6.
+**Status:** Atualizado após a **Fase 5** (2026-12-28; UI de Configurações completa em 4 abas validada ao vivo com **0 processos WebKitGTK pós-fechamento**, daemon em **27,5 MB RSS** e correção de leitura/escrita `O_NONBLOCK` no `PortalClipboard`). Revisar novamente na Fase 6.
 
 ---
 
@@ -39,6 +39,10 @@
 
 ### Resolvidas na Fase 4 (2026-12-28)
 6. **Reutilização de bindings no `GlobalShortcuts`, reconexão EIS e RSS real em runtime:** ✅ resolvido — na reinicialização do daemon `quickwrite`, os **6 atalhos** (3 diretos + 3 de clipboard) foram vinculados silenciosamente em 142 ms sem diálogo repetitivo; uma desconexão real do socket EIS (`reason=Disconnected`) disparou **reconexão automática transparente via `restore_token` em 6 ms** na operação seguinte; e o daemon com `reqwest`/`native-tls` + todos os portais ativos mediu **18,5 MB RSS no boot e 26,7 MB pós-uso** (bem abaixo de 50 MB).
+
+### Resolvidas na Fase 5 (2026-12-28)
+- **WebView sob demanda com UI completa e `custom-protocol`:** ✅ validado — compilar `quickwrite-settings` com `--features custom-protocol` embute o bundle `dist/` (sem depender de `localhost:1420`); ao fechar no `X`, o subprocesso encerra com status 0 (**0 processos WebKitGTK vivos**) e o daemon permanece em **27,5 MB RSS**.
+- **Leitura de pipes `O_NONBLOCK` no `PortalClipboard` (`os error 11`):** ✅ corrigido — `SelectionRead` e `SelectionWrite` agora tratam `ErrorKind::WouldBlock` com backoff curto de 4 ms dentro do timeout de 2 s.
 
 ### A observar na Fase 6 (Empacotamento `.deb`)
 - Confirmar empacotamento conjunto dos 2 binários irmãos (`/usr/bin/quickwrite` e `/usr/bin/quickwrite-settings`) + `/usr/share/applications/io.github.marcospaulo12345.QuickWrite.desktop` e persistência de `restore_token` após reboot completo do sistema.

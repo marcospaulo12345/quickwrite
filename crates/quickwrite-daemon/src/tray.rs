@@ -16,6 +16,7 @@ pub enum DaemonCommand {
 
 pub struct QuickWriteTray {
     status: AppStatus,
+    status_detail: Option<String>,
     is_busy: bool,
     has_last_original: bool,
     icon_pixmap: Vec<Icon>,
@@ -26,6 +27,7 @@ impl QuickWriteTray {
     pub fn new(status: AppStatus, cmd_tx: UnboundedSender<DaemonCommand>) -> Self {
         Self {
             status,
+            status_detail: None,
             is_busy: false,
             has_last_original: false,
             icon_pixmap: vec![build_argb32_icon(32, status)],
@@ -33,13 +35,31 @@ impl QuickWriteTray {
         }
     }
 
-    pub fn set_ui_state(&mut self, status: AppStatus, is_busy: bool, has_last_original: bool) {
+    pub fn set_ui_state(
+        &mut self,
+        status: AppStatus,
+        is_busy: bool,
+        has_last_original: bool,
+        status_detail: Option<String>,
+    ) {
         if self.status != status {
             self.icon_pixmap = vec![build_argb32_icon(32, status)];
         }
         self.status = status;
+        self.status_detail = status_detail.map(|d| truncate_detail(&d, 76));
         self.is_busy = is_busy;
         self.has_last_original = has_last_original;
+    }
+}
+
+fn truncate_detail(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_owned()
+    } else {
+        let mut out: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
     }
 }
 
@@ -115,9 +135,13 @@ impl Tray for QuickWriteTray {
     }
 
     fn tool_tip(&self) -> ToolTip {
+        let description = match &self.status_detail {
+            Some(detail) => format!("{} — {detail}", self.status.tray_label()),
+            None => self.status.tray_label().to_owned(),
+        };
         ToolTip {
             title: "QuickWrite".to_owned(),
-            description: self.status.tray_label().to_owned(),
+            description,
             ..Default::default()
         }
     }
@@ -170,13 +194,27 @@ impl Tray for QuickWriteTray {
             ..Default::default()
         };
 
-        vec![
+        let mut items: Vec<MenuItem<Self>> = vec![
             StandardItem {
                 label: self.status.tray_label().to_owned(),
                 enabled: false,
                 ..Default::default()
             }
             .into(),
+        ];
+
+        if let Some(ref detail) = self.status_detail {
+            items.push(
+                StandardItem {
+                    label: format!("  {detail}"),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+
+        items.extend([
             MenuItem::Separator,
             clipboard_submenu.into(),
             StandardItem {
@@ -227,7 +265,9 @@ impl Tray for QuickWriteTray {
                 ..Default::default()
             }
             .into(),
-        ]
+        ]);
+
+        items
     }
 }
 

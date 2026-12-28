@@ -113,7 +113,13 @@ impl ProviderFactory for LiveProviderFactory {
 }
 
 pub trait StatusSink: Send + Sync {
-    fn update_ui_state(&self, status: AppStatus, is_busy: bool, has_last_original: bool);
+    fn update_ui_state(
+        &self,
+        status: AppStatus,
+        is_busy: bool,
+        has_last_original: bool,
+        detail: Option<String>,
+    );
 }
 
 pub struct Orchestrator {
@@ -231,34 +237,40 @@ impl Orchestrator {
             return;
         };
 
-        let final_status = self.run_guarded(action, cancel_token).await;
+        let (final_status, detail) = self.run_guarded(action, cancel_token).await;
         self.release_run();
         self.status_sink
-            .update_ui_state(final_status, false, self.has_last_original());
+            .update_ui_state(final_status, false, self.has_last_original(), detail);
     }
 
     async fn run_guarded(
         &self,
         action: ShortcutAction,
         cancel_token: CancellationToken,
-    ) -> AppStatus {
+    ) -> (AppStatus, Option<String>) {
         let loaded = load_or_create_at(&self.config_path);
         let config = loaded.config;
 
         if loaded.warning.is_some() {
-            self.notifier.error(
+            self.notifier.error_with_open_settings(
                 "QuickWrite: Aviso na configuração",
-                "Erro ao ler config.toml (arquivo mantido intacto). Corrija a configuração antes de usar.",
+                "Erro ao ler config.toml (arquivo mantido intacto). Abra Configurações para corrigir.",
             );
-            return AppStatus::ConfigWarning;
+            return (
+                AppStatus::ConfigWarning,
+                Some("config.toml inválido (mantido intacto)".to_owned()),
+            );
         }
 
         if !config.provider.is_ready_for_requests() {
-            self.notifier.error(
+            self.notifier.error_with_open_settings(
                 "QuickWrite: API não configurada",
-                "Confirme privacy_acknowledged = true em ~/.config/quickwrite/config.toml e cadastre a chave no GNOME Keyring.",
+                "Abra Configurações para confirmar a privacidade e cadastrar sua chave de API.",
             );
-            return AppStatus::NotConfigured;
+            return (
+                AppStatus::NotConfigured,
+                Some("Confirme privacidade e chave em Configurações".to_owned()),
+            );
         }
 
         let provider_label = if config.provider.name.trim().is_empty() {
@@ -268,8 +280,12 @@ impl Orchestrator {
         };
         let model_label = config.provider.model.trim().to_owned();
 
-        self.status_sink
-            .update_ui_state(AppStatus::Processing, true, self.has_last_original());
+        self.status_sink.update_ui_state(
+            AppStatus::Processing,
+            true,
+            self.has_last_original(),
+            Some(action.operation.label_pt().to_owned()),
+        );
 
         // 1. Capture input (GUI selection vs. explicit clipboard mode for terminals).
         let (original_text, previous_clipboard) = match action.mode {
@@ -296,7 +312,10 @@ impl Orchestrator {
                             "QuickWrite: Portal indisponível",
                             "Não foi possível acessar o clipboard do Wayland. Use 'Reconectar Portais' no tray.",
                         );
-                        return AppStatus::Error;
+                        return (
+                            AppStatus::Error,
+                            Some("Portal Clipboard indisponível".to_owned()),
+                        );
                     }
                 };
 
@@ -318,7 +337,7 @@ impl Orchestrator {
                         );
                         self.notifier
                             .info("QuickWrite", "Nenhum texto selecionado.");
-                        return AppStatus::Ready;
+                        return (AppStatus::Ready, None);
                     }
                     Ok(CaptureResult::Selected(text)) => (text, Some(previous)),
                     Err(err) => {
@@ -341,7 +360,10 @@ impl Orchestrator {
                             "QuickWrite: Falha na captura",
                             "Não foi possível capturar a seleção via Portal Wayland. Tente 'Reconectar Portais' no tray.",
                         );
-                        return AppStatus::Error;
+                        return (
+                            AppStatus::Error,
+                            Some("Falha ao capturar seleção".to_owned()),
+                        );
                     }
                 }
             }
@@ -362,7 +384,7 @@ impl Orchestrator {
                         "QuickWrite (Clipboard)",
                         "O clipboard não contém texto simples.",
                     );
-                    return AppStatus::Ready;
+                    return (AppStatus::Ready, None);
                 }
                 Ok(ClipboardSnapshot::Empty) | Ok(ClipboardSnapshot::Text(_)) => {
                     self.record_audit(
@@ -379,7 +401,7 @@ impl Orchestrator {
                         "QuickWrite (Clipboard)",
                         "Clipboard vazio — copie o texto primeiro (Ctrl+Shift+C).",
                     );
-                    return AppStatus::Ready;
+                    return (AppStatus::Ready, None);
                 }
                 Err(err) => {
                     tracing::error!(
@@ -401,7 +423,7 @@ impl Orchestrator {
                         "QuickWrite: Erro no clipboard",
                         "Não foi possível ler o clipboard via Portal Wayland.",
                     );
-                    return AppStatus::Error;
+                    return (AppStatus::Error, Some("Erro ao ler clipboard".to_owned()));
                 }
             },
         };
@@ -422,9 +444,10 @@ impl Orchestrator {
                     AuditOutcome::Error,
                     Some(err.error_kind()),
                 );
+                let msg = err.to_string();
                 self.notifier
-                    .error("QuickWrite: Configuração do provedor", &err.to_string());
-                return AppStatus::Error;
+                    .error_with_open_settings("QuickWrite: Configuração do provedor", &msg);
+                return (AppStatus::Error, Some(msg));
             }
         };
 
@@ -447,6 +470,15 @@ impl Orchestrator {
                         ProviderError::MissingApiKey | ProviderError::PrivacyNotAcknowledged
                     )
                 );
+                let needs_settings_action = is_not_configured
+                    || matches!(
+                        err,
+                        PipelineError::Provider(
+                            ProviderError::AuthFailed { .. }
+                                | ProviderError::ModelNotFound
+                                | ProviderError::InvalidConfig(_)
+                        )
+                    );
 
                 self.record_audit(
                     action,
@@ -465,17 +497,22 @@ impl Orchestrator {
 
                 if is_cancelled {
                     self.notifier.info("QuickWrite", "Operação cancelada.");
-                    return AppStatus::Ready;
+                    return (AppStatus::Ready, None);
                 }
 
-                self.notifier.error(
-                    &format!("QuickWrite: {}", action.operation.label_pt()),
-                    &friendly_pipeline_error(&err),
-                );
-                return if is_not_configured {
-                    AppStatus::NotConfigured
+                let title = format!("QuickWrite: {}", action.operation.label_pt());
+                let body = friendly_pipeline_error(&err);
+                if needs_settings_action {
+                    self.notifier.error_with_open_settings(&title, &body);
                 } else {
-                    AppStatus::Error
+                    self.notifier.error(&title, &body);
+                }
+
+                let tray_detail = concise_tray_error(&err);
+                return if is_not_configured {
+                    (AppStatus::NotConfigured, Some(tray_detail))
+                } else {
+                    (AppStatus::Error, Some(tray_detail))
                 };
             }
         };
@@ -521,7 +558,7 @@ impl Orchestrator {
                             AuditOutcome::Success,
                             None,
                         );
-                        AppStatus::Ready
+                        (AppStatus::Ready, None)
                     }
                     Ok(PasteOutcome::UnconfirmedTimeout) => {
                         // Target app did not confirm reading our selection via SelectionTransfer:
@@ -540,7 +577,7 @@ impl Orchestrator {
                             &format!("QuickWrite: {}", action.operation.label_pt()),
                             "Colagem automática não confirmada — resultado pronto no clipboard (Ctrl+V).",
                         );
-                        AppStatus::Ready
+                        (AppStatus::Ready, None)
                     }
                     Err(err) => {
                         tracing::error!(
@@ -562,7 +599,10 @@ impl Orchestrator {
                             "QuickWrite: Falha ao colar",
                             "Não foi possível aplicar o resultado no clipboard. Texto original mantido.",
                         );
-                        AppStatus::Error
+                        (
+                            AppStatus::Error,
+                            Some("Falha ao aplicar colagem".to_owned()),
+                        )
                     }
                 }
             }
@@ -583,7 +623,7 @@ impl Orchestrator {
                             &format!("QuickWrite (Clipboard): {}", action.operation.label_pt()),
                             "Resultado pronto no clipboard — cole com Ctrl+Shift+V.",
                         );
-                        AppStatus::Ready
+                        (AppStatus::Ready, None)
                     }
                     Err(err) => {
                         tracing::error!(
@@ -605,7 +645,10 @@ impl Orchestrator {
                             "QuickWrite: Erro no clipboard",
                             "Não foi possível gravar o resultado no clipboard.",
                         );
-                        AppStatus::Error
+                        (
+                            AppStatus::Error,
+                            Some("Erro ao gravar clipboard".to_owned()),
+                        )
                     }
                 }
             }
@@ -634,6 +677,43 @@ impl Orchestrator {
             outcome,
             error_kind: error_kind.map(ToOwned::to_owned),
         });
+    }
+}
+
+fn concise_tray_error(err: &PipelineError) -> String {
+    match err {
+        PipelineError::Text(TextError::ExceedsMaxChars { actual, max_chars }) => {
+            format!("Texto acima do limite ({actual}/{max_chars} chars)")
+        }
+        PipelineError::Text(
+            TextError::CorruptedPlaceholder { .. }
+            | TextError::MalformedPlaceholderMarker
+            | TextError::CorruptedInlineCode { .. },
+        ) => "IA alterou código/URL (abortado)".to_owned(),
+        PipelineError::Text(TextError::EmptyOutput) => "Resposta vazia da API".to_owned(),
+        PipelineError::Text(TextError::EmptyInput) => "Seleção vazia".to_owned(),
+        PipelineError::Provider(ProviderError::MissingApiKey) => {
+            "Chave de API ausente no Keyring".to_owned()
+        }
+        PipelineError::Provider(ProviderError::PrivacyNotAcknowledged) => {
+            "Privacidade não confirmada".to_owned()
+        }
+        PipelineError::Provider(ProviderError::AuthFailed { status }) => {
+            format!("Falha de autenticação (HTTP {status})")
+        }
+        PipelineError::Provider(ProviderError::RateLimited {
+            retry_after_secs: Some(s),
+        }) => format!("Limite 429 (aguarde ~{s}s)"),
+        PipelineError::Provider(ProviderError::RateLimited {
+            retry_after_secs: None,
+        }) => "Limite de requisições (HTTP 429)".to_owned(),
+        PipelineError::Provider(ProviderError::ModelNotFound) => {
+            "Modelo/endpoint não encontrado (404)".to_owned()
+        }
+        PipelineError::Provider(ProviderError::Timeout { timeout_ms }) => {
+            format!("Timeout após {}s", timeout_ms / 1000)
+        }
+        PipelineError::Provider(other) => other.to_string(),
     }
 }
 
@@ -749,6 +829,7 @@ mod tests {
     enum MockNotif {
         Info(String, String),
         Error(String, String),
+        ErrorOpenSettings(String, String),
         ClipboardReady(String, String),
     }
 
@@ -772,6 +853,16 @@ mod tests {
                 .push(MockNotif::Error(summary.to_owned(), body.to_owned()));
         }
 
+        fn error_with_open_settings(&self, summary: &str, body: &str) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(MockNotif::ErrorOpenSettings(
+                    summary.to_owned(),
+                    body.to_owned(),
+                ));
+        }
+
         fn clipboard_ready_with_restore(&self, summary: &str, body: &str) {
             self.events.lock().unwrap().push(MockNotif::ClipboardReady(
                 summary.to_owned(),
@@ -780,17 +871,25 @@ mod tests {
         }
     }
 
+    type StatusUpdate = (AppStatus, bool, bool, Option<String>);
+
     #[derive(Default)]
     struct MockStatusSink {
-        updates: Mutex<Vec<(AppStatus, bool, bool)>>,
+        updates: Mutex<Vec<StatusUpdate>>,
     }
 
     impl StatusSink for MockStatusSink {
-        fn update_ui_state(&self, status: AppStatus, is_busy: bool, has_last_original: bool) {
+        fn update_ui_state(
+            &self,
+            status: AppStatus,
+            is_busy: bool,
+            has_last_original: bool,
+            detail: Option<String>,
+        ) {
             self.updates
                 .lock()
                 .unwrap()
-                .push((status, is_busy, has_last_original));
+                .push((status, is_busy, has_last_original, detail));
         }
     }
 
@@ -1159,6 +1258,10 @@ mod tests {
             sink.updates.lock().unwrap().last().map(|u| u.0),
             Some(AppStatus::NotConfigured)
         );
+        assert!(matches!(
+            notifier.events.lock().unwrap().last(),
+            Some(MockNotif::ErrorOpenSettings(_, _))
+        ));
 
         // Update config.toml dynamically on disk without restarting orchestrator.
         cfg.provider.privacy_acknowledged = true;
@@ -1175,10 +1278,9 @@ mod tests {
             &["qwen/qwen3.8-27b"]
         );
         assert_eq!(session.paste_calls.load(Ordering::SeqCst), 0);
-        assert_eq!(
-            sink.updates.lock().unwrap().last().map(|u| u.0),
-            Some(AppStatus::Error)
-        );
+        let last_update = sink.updates.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(last_update.0, AppStatus::Error);
+        assert_eq!(last_update.3.as_deref(), Some("Limite 429 (aguarde ~5s)"));
 
         let _ = fs::remove_dir_all(cfg_path.parent().unwrap());
     }

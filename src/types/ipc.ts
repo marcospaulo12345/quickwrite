@@ -34,7 +34,13 @@ export interface AppConfig {
   behavior: BehaviorConfig;
 }
 
-export interface FoundationStatus {
+export interface BoundShortcutInfo {
+  id: string;
+  description: string;
+  trigger: string;
+}
+
+export interface SettingsStatePayload {
   appId: string;
   version: string;
   pid: number;
@@ -44,11 +50,34 @@ export interface FoundationStatus {
   configWarning: string | null;
   logDir: string;
   restoreTokenPath: string;
+  autostartPath: string;
+  autostartEnabled: boolean;
+  hasApiKey: boolean;
+  daemonRunning: boolean;
+  boundShortcuts: BoundShortcutInfo[];
   config: AppConfig;
+}
+
+export interface SaveSettingsResult {
+  statusLabel: string;
+  daemonNotified: boolean;
+  autostartEnabled: boolean;
+  message: string;
+}
+
+export interface ApiKeyStatusResult {
+  hasApiKey: boolean;
+  daemonNotified: boolean;
+  message: string;
+}
+
+export interface ConnectionTestResult {
+  modelId: string;
+  latencyMs: number;
+  sampleOk: boolean;
 }
 
 export interface DiagnosticResult {
   ok: boolean;
   message: string;
 }
-

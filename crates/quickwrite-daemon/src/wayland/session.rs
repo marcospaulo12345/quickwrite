@@ -405,6 +405,67 @@ impl EisKeyboard {
     }
 }
 
+/// Reads all bytes from a `PortalClipboard` `SelectionRead` pipe fd, safely handling
+/// `O_NONBLOCK` (`WouldBlock` / `os error 11`) pipes returned by `xdg-desktop-portal`.
+fn read_pipe_fd_to_end(fd: std::os::fd::OwnedFd, timeout: Duration) -> std::io::Result<Vec<u8>> {
+    let mut file = fs::File::from(fd);
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let deadline = Instant::now() + timeout;
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) => return Ok(buf),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "timed out waiting for non-blocking clipboard pipe",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// Writes all bytes to a `PortalClipboard` `SelectionWrite` pipe fd, safely handling
+/// `O_NONBLOCK` (`WouldBlock`) pipes when transferring larger payloads.
+fn write_pipe_fd_all(
+    fd: std::os::fd::OwnedFd,
+    bytes: &[u8],
+    timeout: Duration,
+) -> std::io::Result<()> {
+    let mut file = fs::File::from(fd);
+    let mut written = 0usize;
+    let deadline = Instant::now() + timeout;
+    while written < bytes.len() {
+        match file.write(&bytes[written..]) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "failed writing clipboard pipe",
+                ));
+            }
+            Ok(n) => written += n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "timed out writing non-blocking clipboard pipe",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    file.flush()
+}
+
 struct PortalClipboard {
     proxy: Arc<Clipboard>,
     owned_payload: Arc<Mutex<Option<Vec<u8>>>>,
@@ -504,9 +565,11 @@ impl PortalClipboard {
                     Ok(fd) => {
                         let write_res =
                             tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-                                let mut file = fs::File::from(std::os::fd::OwnedFd::from(fd));
-                                file.write_all(&bytes)?;
-                                file.flush()
+                                write_pipe_fd_all(
+                                    std::os::fd::OwnedFd::from(fd),
+                                    &bytes,
+                                    Duration::from_secs(2),
+                                )
                             })
                             .await;
                         let ok = matches!(write_res, Ok(Ok(())));
@@ -622,10 +685,7 @@ impl PortalClipboard {
                 let bytes = tokio::time::timeout(
                     Duration::from_secs(2),
                     tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
-                        let mut file = fs::File::from(std::os::fd::OwnedFd::from(fd));
-                        let mut buf = Vec::new();
-                        file.read_to_end(&mut buf)?;
-                        Ok(buf)
+                        read_pipe_fd_to_end(std::os::fd::OwnedFd::from(fd), Duration::from_secs(2))
                     }),
                 )
                 .await

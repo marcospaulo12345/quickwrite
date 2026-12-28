@@ -1,22 +1,27 @@
-//! GNOME 50 Wayland global shortcut registration and event listener via
-//! `org.freedesktop.portal.GlobalShortcuts` (`ashpd`).
+//! GNOME 50 Wayland global shortcut registration, listing, configuration, and event listener
+//! via `org.freedesktop.portal.GlobalShortcuts` (`ashpd`).
 
 use std::collections::HashSet;
+use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ashpd::desktop::global_shortcuts::{
-    BindShortcutsOptions, GlobalShortcuts, ListShortcutsOptions, NewShortcut,
+    BindShortcutsOptions, ConfigureShortcutsOptions, GlobalShortcuts, ListShortcutsOptions,
+    NewShortcut,
 };
 use futures_util::StreamExt;
-use quickwrite_core::config::ShortcutConfig;
+use quickwrite_core::config::{BoundShortcutInfo, ShortcutConfig};
 use quickwrite_core::core::{ExecutionMode, ShortcutAction};
+use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
 use crate::wayland::ensure_host_app_registered;
 
 pub struct ShortcutListenerHandle {
-    _session: ashpd::desktop::Session<GlobalShortcuts>,
+    proxy: Arc<GlobalShortcuts>,
+    session: ashpd::desktop::Session<GlobalShortcuts>,
     _task: JoinHandle<()>,
 }
 
@@ -24,6 +29,59 @@ impl Drop for ShortcutListenerHandle {
     fn drop(&mut self) {
         self._task.abort();
     }
+}
+
+impl ShortcutListenerHandle {
+    /// Queries the live bound shortcuts from GNOME via `GlobalShortcuts::ListShortcuts`.
+    pub async fn list_bound_shortcuts(&self) -> Result<Vec<BoundShortcutInfo>, String> {
+        let listed = self
+            .proxy
+            .list_shortcuts(&self.session, ListShortcutsOptions::default())
+            .await
+            .map_err(|err| format!("GlobalShortcuts::list_shortcuts failed: {err}"))?
+            .response()
+            .map_err(|err| format!("GlobalShortcuts::list_shortcuts response failed: {err}"))?;
+
+        Ok(listed
+            .shortcuts()
+            .iter()
+            .map(|s| BoundShortcutInfo {
+                id: s.id().to_owned(),
+                description: s.description().to_owned(),
+                trigger: s.trigger_description().to_owned(),
+            })
+            .collect())
+    }
+
+    /// Opens GNOME's shortcut configuration UI:
+    /// - On `GlobalShortcuts` portal v2+, calls `ConfigureShortcuts` natively.
+    /// - On GNOME 50 (portal v1), launches `gnome-control-center keyboard`.
+    pub async fn open_configure_ui(&self) -> Result<&'static str, String> {
+        if self.proxy.version() >= 2 {
+            self.proxy
+                .configure_shortcuts(&self.session, None, ConfigureShortcutsOptions::default())
+                .await
+                .map_err(|err| format!("GlobalShortcuts::configure_shortcuts failed: {err}"))?;
+            return Ok("portal_v2");
+        }
+        launch_gnome_keyboard_settings()?;
+        Ok("gnome_settings")
+    }
+}
+
+pub fn launch_gnome_keyboard_settings() -> Result<(), String> {
+    Command::new("gnome-control-center")
+        .arg("keyboard")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| {
+            format!(
+                "Não foi possível abrir Configurações do GNOME (gnome-control-center keyboard): {err}"
+            )
+        })?;
+    Ok(())
 }
 
 pub fn build_desired_shortcuts(config: &ShortcutConfig) -> Vec<NewShortcut> {
@@ -54,9 +112,11 @@ pub async fn start_shortcut_listener(
 ) -> Result<ShortcutListenerHandle, String> {
     ensure_host_app_registered().await?;
 
-    let proxy = GlobalShortcuts::new()
-        .await
-        .map_err(|err| format!("failed to connect to GlobalShortcuts portal: {err}"))?;
+    let proxy = Arc::new(
+        GlobalShortcuts::new()
+            .await
+            .map_err(|err| format!("failed to connect to GlobalShortcuts portal: {err}"))?,
+    );
     let session = proxy
         .create_session(Default::default())
         .await
@@ -105,9 +165,9 @@ pub async fn start_shortcut_listener(
         .await
         .map_err(|err| format!("failed to subscribe to Deactivated signal: {err}"))?;
 
+    let proxy_bg = Arc::clone(&proxy);
     let task = tokio::spawn(async move {
-        // Keep proxy alive for the duration of the signal streams.
-        let _proxy_guard = proxy;
+        let _proxy_guard = proxy_bg;
         while let Some(evt) = activated.next().await {
             let shortcut_id = evt.shortcut_id().to_owned();
             let Some(action) = ShortcutAction::from_shortcut_id(&shortcut_id) else {
@@ -145,7 +205,8 @@ pub async fn start_shortcut_listener(
     });
 
     Ok(ShortcutListenerHandle {
-        _session: session,
+        proxy,
+        session,
         _task: task,
     })
 }
