@@ -2,12 +2,16 @@ export interface ShortcutConfig {
   translate_pt_en: string;
   fix_pt: string;
   improve_prompt: string;
+  clipboard_translate_pt_en: string;
+  clipboard_fix_pt: string;
+  clipboard_improve_prompt: string;
 }
 
 export interface LimitsConfig {
   max_chars: number;
   timeout_ms: number;
   clipboard_restore_delay_ms: number;
+  capture_timeout_ms: number;
 }
 
 export interface ProviderConfig {

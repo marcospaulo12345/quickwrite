@@ -5,10 +5,13 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
 
+use crate::core::{ExecutionMode, Operation, ShortcutAction};
+
 pub const APP_ID: &str = "io.github.marcospaulo12345.QuickWrite";
 pub const DEFAULT_MAX_CHARS: usize = 8_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 pub const DEFAULT_CLIPBOARD_RESTORE_DELAY_MS: u64 = 80;
+pub const DEFAULT_CAPTURE_TIMEOUT_MS: u64 = 400;
 pub const DEFAULT_PROVIDER_NAME: &str = "Groq";
 pub const DEFAULT_PROVIDER_BASE_URL: &str = "https://api.groq.com/openai/v1";
 pub const DEFAULT_PROVIDER_MODEL: &str = "openai/gpt-oss-120b";
@@ -43,6 +46,9 @@ pub struct ShortcutConfig {
     pub translate_pt_en: String,
     pub fix_pt: String,
     pub improve_prompt: String,
+    pub clipboard_translate_pt_en: String,
+    pub clipboard_fix_pt: String,
+    pub clipboard_improve_prompt: String,
 }
 
 impl Default for ShortcutConfig {
@@ -51,6 +57,26 @@ impl Default for ShortcutConfig {
             translate_pt_en: "<Super><Alt>t".to_owned(),
             fix_pt: "<Super><Alt>c".to_owned(),
             improve_prompt: "<Super><Alt>p".to_owned(),
+            clipboard_translate_pt_en: "<Super><Alt><Shift>t".to_owned(),
+            clipboard_fix_pt: "<Super><Alt><Shift>c".to_owned(),
+            clipboard_improve_prompt: "<Super><Alt><Shift>p".to_owned(),
+        }
+    }
+}
+
+impl ShortcutConfig {
+    pub fn trigger_for(&self, action: ShortcutAction) -> &str {
+        match (action.operation, action.mode) {
+            (Operation::TranslatePtEn, ExecutionMode::DirectSelection) => &self.translate_pt_en,
+            (Operation::FixPt, ExecutionMode::DirectSelection) => &self.fix_pt,
+            (Operation::ImprovePrompt, ExecutionMode::DirectSelection) => &self.improve_prompt,
+            (Operation::TranslatePtEn, ExecutionMode::ExplicitClipboard) => {
+                &self.clipboard_translate_pt_en
+            }
+            (Operation::FixPt, ExecutionMode::ExplicitClipboard) => &self.clipboard_fix_pt,
+            (Operation::ImprovePrompt, ExecutionMode::ExplicitClipboard) => {
+                &self.clipboard_improve_prompt
+            }
         }
     }
 }
@@ -61,6 +87,7 @@ pub struct LimitsConfig {
     pub max_chars: usize,
     pub timeout_ms: u64,
     pub clipboard_restore_delay_ms: u64,
+    pub capture_timeout_ms: u64,
 }
 
 impl Default for LimitsConfig {
@@ -69,6 +96,7 @@ impl Default for LimitsConfig {
             max_chars: DEFAULT_MAX_CHARS,
             timeout_ms: DEFAULT_TIMEOUT_MS,
             clipboard_restore_delay_ms: DEFAULT_CLIPBOARD_RESTORE_DELAY_MS,
+            capture_timeout_ms: DEFAULT_CAPTURE_TIMEOUT_MS,
         }
     }
 }
@@ -221,6 +249,12 @@ impl AppConfig {
             return Err(ConfigError::InvalidLimit {
                 field: "limits.clipboard_restore_delay_ms",
                 reason: "must be <= 5000 ms".to_owned(),
+            });
+        }
+        if self.limits.capture_timeout_ms < 100 || self.limits.capture_timeout_ms > 5_000 {
+            return Err(ConfigError::InvalidLimit {
+                field: "limits.capture_timeout_ms",
+                reason: "must be between 100 and 5000 ms".to_owned(),
             });
         }
 

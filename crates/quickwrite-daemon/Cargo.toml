@@ -11,8 +11,13 @@ name = "quickwrite"
 path = "src/main.rs"
 
 [dependencies]
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "global_shortcuts", "remote_desktop", "screencast", "clipboard"] }
+futures-util = "0.3"
 ksni = "0.3"
+notify-rust = "4"
 quickwrite-core = { path = "../quickwrite-core" }
+reis = { version = "0.6", features = ["tokio"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "process", "signal", "sync", "io-util", "time"] }
+tokio-util = "0.7"
 tracing = "0.1"
 

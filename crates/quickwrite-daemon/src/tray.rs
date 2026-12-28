@@ -1,17 +1,23 @@
-use ksni::menu::{MenuItem, StandardItem};
+use ksni::menu::{MenuItem, StandardItem, SubMenu};
 use ksni::{Icon, ToolTip, Tray};
 use quickwrite_core::config::APP_ID;
-use quickwrite_core::core::AppStatus;
+use quickwrite_core::core::{AppStatus, ExecutionMode, Operation, ShortcutAction};
 use tokio::sync::mpsc::UnboundedSender;
 
 #[derive(Debug)]
 pub enum DaemonCommand {
+    TriggerAction(ShortcutAction),
+    CancelActive,
+    RestoreLastOriginal,
+    ReconnectPortals,
     OpenSettings { activation_token: Option<String> },
     Quit,
 }
 
 pub struct QuickWriteTray {
     status: AppStatus,
+    is_busy: bool,
+    has_last_original: bool,
     icon_pixmap: Vec<Icon>,
     cmd_tx: UnboundedSender<DaemonCommand>,
 }
@@ -20,15 +26,36 @@ impl QuickWriteTray {
     pub fn new(status: AppStatus, cmd_tx: UnboundedSender<DaemonCommand>) -> Self {
         Self {
             status,
-            icon_pixmap: vec![build_argb32_icon(32)],
+            is_busy: false,
+            has_last_original: false,
+            icon_pixmap: vec![build_argb32_icon(32, status)],
             cmd_tx,
         }
     }
+
+    pub fn set_ui_state(&mut self, status: AppStatus, is_busy: bool, has_last_original: bool) {
+        if self.status != status {
+            self.icon_pixmap = vec![build_argb32_icon(32, status)];
+        }
+        self.status = status;
+        self.is_busy = is_busy;
+        self.has_last_original = has_last_original;
+    }
 }
 
-/// Renders a crisp 32x32 ARGB32 (big-endian) rounded teal-blue square with a white "Q"
+fn status_background_rgb(status: AppStatus) -> (u8, u8, u8) {
+    match status {
+        AppStatus::Ready => (20, 108, 148),
+        AppStatus::Processing => (217, 119, 6),
+        AppStatus::NotConfigured | AppStatus::ConfigWarning => (161, 98, 7),
+        AppStatus::Error => (185, 28, 28),
+    }
+}
+
+/// Renders a crisp 32x32 ARGB32 (big-endian) rounded badge with a white "Q" colored by status
 /// for the StatusNotifierItem tray without pulling any image/GTK dependencies into the daemon.
-fn build_argb32_icon(size: i32) -> Icon {
+fn build_argb32_icon(size: i32, status: AppStatus) -> Icon {
+    let (bg_r, bg_g, bg_b) = status_background_rgb(status);
     let mut data = Vec::with_capacity((size * size * 4) as usize);
     let size_f = size as f32;
     let cx = (size_f - 1.0) / 2.0;
@@ -54,7 +81,7 @@ fn build_argb32_icon(size: i32) -> Icon {
                 if in_ring || in_tail {
                     (255u8, 248u8, 250u8, 252u8)
                 } else {
-                    (255u8, 20u8, 108u8, 148u8)
+                    (255u8, bg_r, bg_g, bg_b)
                 }
             } else {
                 (0u8, 0u8, 0u8, 0u8)
@@ -96,10 +123,77 @@ impl Tray for QuickWriteTray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
+        let clipboard_submenu = SubMenu {
+            label: "Processar clipboard (Terminal)".to_owned(),
+            enabled: !self.is_busy,
+            submenu: vec![
+                StandardItem {
+                    label: "Traduzir PT → EN".to_owned(),
+                    activate: Box::new(|this: &mut Self| {
+                        let _ =
+                            this.cmd_tx
+                                .send(DaemonCommand::TriggerAction(ShortcutAction::new(
+                                    Operation::TranslatePtEn,
+                                    ExecutionMode::ExplicitClipboard,
+                                )));
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                StandardItem {
+                    label: "Corrigir português".to_owned(),
+                    activate: Box::new(|this: &mut Self| {
+                        let _ =
+                            this.cmd_tx
+                                .send(DaemonCommand::TriggerAction(ShortcutAction::new(
+                                    Operation::FixPt,
+                                    ExecutionMode::ExplicitClipboard,
+                                )));
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+                StandardItem {
+                    label: "Melhorar prompt".to_owned(),
+                    activate: Box::new(|this: &mut Self| {
+                        let _ =
+                            this.cmd_tx
+                                .send(DaemonCommand::TriggerAction(ShortcutAction::new(
+                                    Operation::ImprovePrompt,
+                                    ExecutionMode::ExplicitClipboard,
+                                )));
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            ],
+            ..Default::default()
+        };
+
         vec![
             StandardItem {
                 label: self.status.tray_label().to_owned(),
                 enabled: false,
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
+            clipboard_submenu.into(),
+            StandardItem {
+                label: "Cancelar operação atual".to_owned(),
+                enabled: self.is_busy,
+                activate: Box::new(|this: &mut Self| {
+                    let _ = this.cmd_tx.send(DaemonCommand::CancelActive);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Restaurar último original no clipboard".to_owned(),
+                enabled: self.has_last_original && !self.is_busy,
+                activate: Box::new(|this: &mut Self| {
+                    let _ = this.cmd_tx.send(DaemonCommand::RestoreLastOriginal);
+                }),
                 ..Default::default()
             }
             .into(),
@@ -111,6 +205,15 @@ impl Tray for QuickWriteTray {
                     let _ = this.cmd_tx.send(DaemonCommand::OpenSettings {
                         activation_token: token,
                     });
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Reconectar Portais".to_owned(),
+                enabled: !self.is_busy,
+                activate: Box::new(|this: &mut Self| {
+                    let _ = this.cmd_tx.send(DaemonCommand::ReconnectPortals);
                 }),
                 ..Default::default()
             }
@@ -133,13 +236,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generates_valid_32x32_argb32_tray_icon() {
-        let icon = build_argb32_icon(32);
-        assert_eq!(icon.width, 32);
-        assert_eq!(icon.height, 32);
-        assert_eq!(icon.data.len(), 32 * 32 * 4);
-        // Center pixel should be opaque teal background (alpha = 255).
+    fn generates_distinct_32x32_argb32_tray_icons_by_status() {
+        let ready = build_argb32_icon(32, AppStatus::Ready);
+        let processing = build_argb32_icon(32, AppStatus::Processing);
+        let error = build_argb32_icon(32, AppStatus::Error);
+
+        assert_eq!(ready.width, 32);
+        assert_eq!(ready.height, 32);
+        assert_eq!(ready.data.len(), 32 * 32 * 4);
+
         let center_offset = ((16 * 32) + 16) * 4;
-        assert_eq!(icon.data[center_offset], 255);
+        assert_eq!(ready.data[center_offset], 255);
+        assert_ne!(
+            &ready.data[center_offset..center_offset + 4],
+            &processing.data[center_offset..center_offset + 4]
+        );
+        assert_ne!(
+            &ready.data[center_offset..center_offset + 4],
+            &error.data[center_offset..center_offset + 4]
+        );
     }
 }

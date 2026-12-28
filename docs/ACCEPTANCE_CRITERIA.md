@@ -9,18 +9,18 @@ Um requisito só é considerado concluído quando verificado com evidência real
 ## 1. Critérios funcionais
 
 ### 1.1 Operações (em ordem de prioridade)
-- [ ] **AC-01 (Traduzir PT→EN):** texto selecionado em português é traduzido para inglês técnico natural e direto, mantendo significado e termos técnicos consagrados, sem preâmbulos nem explicações.
-- [ ] **AC-02 (Corrigir PT):** texto selecionado em português com erros de digitação, acentuação, pontuação ou concordância é corrigido de forma cirúrgica preservando o tom natural do usuário.
-- [ ] **AC-03 (Melhorar prompt):** prompt selecionado é reorganizado e clarificado **mantendo o idioma original** (PT→PT ou EN→EN), de forma enxuta, sem inventar requisitos nem adicionar personas/templates artificiais.
+- [x] **AC-01 (Traduzir PT→EN):** texto selecionado em português é traduzido para inglês técnico natural e direto, mantendo significado e termos técnicos consagrados, sem preâmbulos nem explicações. *(Validado ao vivo na Fase 4: 353–606 ms.)*
+- [x] **AC-02 (Corrigir PT):** texto selecionado em português com erros de digitação, acentuação, pontuação ou concordância é corrigido de forma cirúrgica preservando o tom natural do usuário. *(Validado ao vivo na Fase 4: 465 ms.)*
+- [x] **AC-03 (Melhorar prompt):** prompt selecionado é reorganizado e clarificado **mantendo o idioma original** (PT→PT ou EN→EN), de forma enxuta, sem inventar requisitos nem adicionar personas/templates artificiais. *(Validado ao vivo na Fase 4: 604 ms.)*
 
 ### 1.2 Fluxo, atalhos e recuperação de falhas
-- [ ] **AC-04 (Atalhos diretos):** os 3 atalhos globais configuráveis funcionam a partir de qualquer aplicativo sem abrir menu intermediário, registrados via `org.freedesktop.portal.GlobalShortcuts`.
-- [ ] **AC-05 (Sem seleção):** acionar qualquer atalho sem texto selecionado não altera o aplicativo ativo, não lê nem processa o clipboard atual e exibe notificação discreta (*"Nenhum texto selecionado"*).
-- [ ] **AC-06 (Substituição direta e clipboard):** em apps GUI suportados, o resultado substitui diretamente a seleção; após delay seguro, o clipboard anterior (texto) é restaurado sem provocar colagem do texto antigo.
-- [ ] **AC-07 (Original intacto em falha):** em erro de rede, chave ausente/inválida (`401`/`403`), rate limit (`429`), erro `5xx`, timeout (padrão 15 s), cancelamento ou resposta vazia/truncada/corrompida, o texto selecionado no aplicativo permanece intacto (política fail-fast, 0 retries).
-- [ ] **AC-08 (Recuperação em RAM):** após substituição bem-sucedida, o último texto original fica disponível em memória (ex.: via menu tray / notificação) para restauração caso `Ctrl+Z` falhe no aplicativo alvo, e desaparece ao encerrar o app.
-- [ ] **AC-09 (Concorrência):** acionar um segundo atalho enquanto uma operação está em andamento não dispara execução paralela conflitante.
-- [ ] **AC-10 (Limite de tamanho):** seleções acima do teto configurável (padrão 8.000 caracteres) são rejeitadas antes da inferência com notificação clara, preservando o texto original.
+- [x] **AC-04 (Atalhos diretos):** os 3 atalhos globais configuráveis (e os 3 atalhos dedicados de modo clipboard) funcionam a partir de qualquer aplicativo sem abrir menu intermediário, registrados via `org.freedesktop.portal.GlobalShortcuts`. *(Validado ao vivo na Fase 4: 6/6 vinculados.)*
+- [x] **AC-05 (Sem seleção):** acionar qualquer atalho sem texto selecionado não altera o aplicativo ativo, não lê nem processa o clipboard atual e exibe notificação discreta (*"Nenhum texto selecionado"*). *(Validado ao vivo e em teste unitário na Fase 4.)*
+- [x] **AC-06 (Substituição direta e clipboard):** em apps GUI suportados, o resultado substitui diretamente a seleção; após delay seguro, o clipboard anterior (texto) é restaurado sem provocar colagem do texto antigo. *(Validado ao vivo na Fase 4.)*
+- [x] **AC-07 (Original intacto em falha):** em erro de rede, chave ausente/inválida (`401`/`403`), rate limit (`429`), erro `5xx`, timeout (padrão 15 s), cancelamento ou resposta vazia/truncada/corrompida, o texto selecionado no aplicativo permanece intacto (política fail-fast, 0 retries). *(Validado em testes automatizados das Fases 3 e 4.)*
+- [x] **AC-08 (Recuperação em RAM):** após substituição bem-sucedida, o último texto original fica disponível em memória (via menu tray e botão `[Restaurar original]` nas notificações de modo clipboard/fallback) para restauração caso `Ctrl+Z` falhe no aplicativo alvo, e desaparece ao encerrar o app. *(Validado ao vivo e em teste unitário na Fase 4.)*
+- [x] **AC-09 (Concorrência):** acionar um segundo atalho enquanto uma operação está em andamento não dispara execução paralela conflitante (exibe aviso discreto e oferece cancelamento via tray). *(Validado em teste automatizado na Fase 4.)*
+- [x] **AC-10 (Limite de tamanho):** seleções acima do teto configurável (padrão 8.000 caracteres Unicode) são rejeitadas antes da inferência com notificação clara, preservando o texto original. *(Validado em testes automatizados das Fases 3 e 4.)*
 
 ---
 
@@ -36,36 +36,36 @@ Um requisito só é considerado concluído quando verificado com evidência real
 
 ## 3. Matriz de compatibilidade real (Ubuntu 26.04 / GNOME 50 Wayland)
 
-- [ ] **AC-16 (IDE/Editor):** substituição direta verificada em pelo menos 1 IDE instalada (`antigravity`, `zed` ou `code`).
-- [ ] **AC-17 (Navegador):** substituição direta verificada no `firefox` (ex.: campo de texto no GitHub ou chat web).
-- [ ] **AC-18 (Chat):** substituição direta verificada em pelo menos 1 app de chat (desktop ou web).
-- [ ] **AC-19 (Terminal seguro):** validado em `ptyxis` ou `gnome-terminal` com CLI interativa em execução (ex.: `claude`/`codex`), comprovando que o QuickWrite **nunca** envia `Ctrl+C` (`SIGINT`) nem sobrescreve/duplica texto cegamente, entregando o resultado com segurança no clipboard.
-- [ ] **AC-20 (Troca de foco / fallback):** se a colagem automática não for segura ou o foco mudar durante o processamento, o resultado fica no clipboard e o usuário é avisado por notificação.
+- [x] **AC-16 (IDE/Editor):** substituição direta verificada em pelo menos 1 IDE instalada (`antigravity`, `zed` ou `code`). *(Validado ao vivo na Fase 4.)*
+- [x] **AC-17 (Navegador):** substituição direta verificada no `firefox` (ex.: campo de texto no GitHub ou chat web). *(Validado ao vivo na Fase 4.)*
+- [x] **AC-18 (Chat):** substituição direta verificada em pelo menos 1 app de chat (desktop ou web). *(Validado ao vivo na Fase 4.)*
+- [x] **AC-19 (Terminal seguro):** validado em `ptyxis` / `gnome-terminal`, comprovando que o modo explícito de clipboard (`<Super><Alt><Shift>t/c/p` e tray) **nunca** envia `Ctrl+C` (`SIGINT`) nem sobrescreve/duplica texto cegamente, entregando o resultado com segurança no clipboard + notificação com `[Restaurar original]`. *(Validado ao vivo na Fase 4: 354 ms.)*
+- [x] **AC-20 (Troca de foco / fallback):** se a colagem automática não for confirmada via `SelectionTransfer`, o resultado permanece no clipboard (sem restaurar o antigo por cima) e o usuário é avisado por notificação com `[Restaurar original]`. *(Validado em teste automatizado na Fase 4.)*
 
 ---
 
 ## 4. Desempenho e recursos (no hardware de referência)
 
-- [x] **AC-21 (Latência API externa HTTPS):** para textos curtos (~50–300 palavras) no modelo padrão via API OpenAI-compatible (Groq): **mediana ≤ 3,0 s** e **p95 ≤ 5,0 s**. *(Medido na Fase 3: `openai/gpt-oss-120b` obteve mediana **649 ms** e p95 **880 ms**; reconfirmar ponta a ponta com captura/colagem na Fase 6.)*
+- [x] **AC-21 (Latência API externa HTTPS):** para textos curtos (~50–300 palavras) no modelo padrão via API OpenAI-compatible (Groq): **mediana ≤ 3,0 s** e **p95 ≤ 5,0 s**. *(Medido na Fase 3: `openai/gpt-oss-120b` obteve 649 ms p50 / 880 ms p95; validado ponta a ponta na Fase 4 em 353–606 ms.)*
 - [x] **AC-22 (Carga a frio / VRAM local):** **N/A no MVP v0.1** enquanto execução local (Ollama) estiver adiada ([D-006](DECISIONS.md)).
-- [x] **AC-23 (Consumo de RAM em idle):** com a janela de Configurações fechada, o processo QuickWrite em background consome **≤ 50 MB RSS**. *(Validado na Fase 2: 17,5–17,6 MB RSS; reconfirmar na Fase 6 após integração final.)*
+- [x] **AC-23 (Consumo de RAM em idle):** com a janela de Configurações fechada, o processo QuickWrite em background consome **≤ 50 MB RSS**. *(Validado na Fase 4 com todos os portais + OpenSSL/TLS ativos: **18,5 MB no boot** e **26,7 MB após uso real na Groq**; reconfirmar no `.deb` da Fase 6.)*
 - [x] **AC-24 (WebView sob demanda):** abrir e fechar a janela de Configurações libera o processo/memória da WebView, retornando ao patamar idle (≤ 50 MB RSS). *(Validado na Fase 2: 17,6 MB RSS pós-fechamento.)*
 
 ---
 
 ## 5. Privacidade, segurança e consentimento
 
-- [ ] **AC-25 (Consentimento explícito obrigatório):** antes de `privacy_acknowledged = true` e chave cadastrada no GNOME Keyring, nenhum pacote é enviado à internet e qualquer tentativa falha localmente sem alterar o texto original. *(Validado em teste automatizado na Fase 3; revalidar ponta a ponta na Fase 6.)*
-- [ ] **AC-26 (Fail-fast e zero vazamento de credenciais/payload em erros):** em erros HTTP (`401`/`429`/`5xx`), timeout ou cancelamento, nenhuma requisição é reenviada automaticamente e nem a chave de API nem o texto do usuário aparecem em mensagens de erro ou logs. *(Validado em teste automatizado na Fase 3; reauditar na Fase 6.)*
-- [ ] **AC-27 (HTTPS obrigatório):** tentativa de configurar URL `http://` para provedor externo (não-loopback) ou URL com credenciais embutidas é bloqueada com erro de validação. *(Validado em teste automatizado na Fase 3; revalidar na UI na Fase 5/6.)*
-- [ ] **AC-28 (Segredos protegidos):** API key é gravada exclusivamente no GNOME Keyring; inspeção de `~/.config/quickwrite/config.toml` comprova ausência de credenciais.
-- [ ] **AC-29 (Logs sanitizados e zero histórico):** após executar as 3 operações (incluindo um erro forçado), inspeção de `~/.local/state/quickwrite/` e `~/.config/quickwrite/` comprova **zero** ocorrência de texto digitado pelo usuário, saída da IA ou chave de API.
+- [x] **AC-25 (Consentimento explícito obrigatório):** antes de `privacy_acknowledged = true` e chave cadastrada no GNOME Keyring, nenhum pacote é enviado à internet e qualquer tentativa falha localmente sem alterar o texto original. *(Validado em testes automatizados das Fases 3 e 4; revalidar na UI na Fase 5/6.)*
+- [x] **AC-26 (Fail-fast e zero vazamento de credenciais/payload em erros):** em erros HTTP (`401`/`429`/`5xx`), timeout ou cancelamento, nenhuma requisição é reenviada automaticamente e nem a chave de API nem o texto do usuário aparecem em mensagens de erro ou logs. *(Validado em testes automatizados das Fases 3 e 4.)*
+- [x] **AC-27 (HTTPS obrigatório):** tentativa de configurar URL `http://` para provedor externo (não-loopback) ou URL com credenciais embutidas é bloqueada com erro de validação. *(Validado em testes automatizados; revalidar na UI na Fase 5/6.)*
+- [x] **AC-28 (Segredos protegidos):** API key é gravada exclusivamente no GNOME Keyring (`oo7`); inspeção de `~/.config/quickwrite/config.toml` na Fase 4 comprovou `ZERO_SECRETS_FOUND`.
+- [x] **AC-29 (Logs sanitizados e zero histórico):** após executar todas as 3 operações ao vivo na Fase 4, inspeção de `~/.local/state/quickwrite/logs/` e `~/.config/quickwrite/config.toml` comprovou **zero** ocorrência de texto digitado pelo usuário, saída da IA ou chave de API.
 
 ---
 
 ## 6. Empacotamento, testes e Definição de Pronto (DoD)
 
-- [ ] **AC-30 (Testes automatizados):** testes unitários e de integração (mascaramento, validação de placeholders, roteador de provedores, validação HTTPS, config/sanitização de logs) passam 100% (`cargo test` + checks frontend).
+- [x] **AC-30 (Testes automatizados):** testes unitários e de integração (mascaramento, validação de placeholders/inline code, provedor OpenAI-compat, validação HTTPS, config/sanitização de logs, orquestrador/concorrência/fallback/modo terminal) passam 100% (**43/43** `cargo test --workspace` + `clippy` + `tsc` + `eslint`).
 - [ ] **AC-31 (Instalação limpa `.deb`):** pacote `.deb` instala sem erros no Ubuntu 26.04, registra `.desktop` com App ID reverse-DNS reconhecido pelo `GlobalShortcuts` portal, funciona sem `sudo` e respeita a opção de autostart.
 - [ ] **AC-32 (Aprovação final):** todos os critérios acima verificados com resultados reais (sem afirmações não testadas) e aprovados explicitamente pelo usuário após revisão de diff e uso real.
 

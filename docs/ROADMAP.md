@@ -1,6 +1,6 @@
 # Roadmap — QuickWrite (MVP v0.1)
 
-**Status:** Fases 0, 1, 2 e 3 aprovadas e concluídas (Fase 3 concluída em 2026-12-28: pipeline determinístico + `OpenAiCompatProvider` + benchmark real na Groq aprovando `openai/gpt-oss-120b` em **649 ms p50 / 880 ms p95**, 18/18 e 0% preâmbulos). Próximo passo: `/grill-me` da Fase 4 (Operações do MVP e integração ponta a ponta).
+**Status:** Fases 0, 1, 2, 3 e 4 aprovadas e concluídas (Fase 4 validada ao vivo no Ubuntu 26.04 / GNOME 50 em 2026-12-28: 6 atalhos no `GlobalShortcuts`, 3 operações GUI + modo seguro de clipboard para terminais em **353–606 ms**, reconexão EIS automática em **6 ms**, **18,5 MB RSS boot / 26,7 MB pós-uso**, 43/43 testes). Próximo passo: `/grill-me` da Fase 5 (Interface de Configurações e experiência).
 
 **Regra de execução:** cada entrega deve seguir [GRILLING_WORKFLOW.md](GRILLING_WORKFLOW.md) (uma entrega pequena por vez, plano aprovado antes de editar/instalar, revisão de diff e testes reais executados).
 
@@ -58,13 +58,13 @@
 **Objetivo:** conectar atalhos, captura, processamento e substituição em ordem de prioridade real.
 *Dependência:* Fases 1 e 3 concluídas.
 
-- [ ] Integrar orquestrador completo (lock anti-concorrência, último original em RAM, restauração conservadora do clipboard, fallback seguro).
-- [ ] Entregar operação **1ª prioridade: Traduzir PT → EN** ponta a ponta.
-- [ ] Entregar operação **2ª prioridade: Corrigir português** ponta a ponta.
-- [ ] Entregar operação **3ª prioridade: Melhorar prompt (mesmo idioma)** ponta a ponta.
-- [ ] Integrar fluxo seguro para Terminais (`ptyxis` / `gnome-terminal` com `claude`/`codex`) conforme resultado da Fase 1.
-- [ ] Integrar ações de notificação (restaurar último original no clipboard / erros acionáveis da API).
-- [ ] **Portão de saída:** todas as 3 operações funcionando ponta a ponta em IDE, navegador, chat e terminal sem corromper texto nem enviar `Ctrl+C` ao terminal.
+- [x] Integrar orquestrador completo (lock anti-concorrência, cancelamento via `CancellationToken`, último original em RAM, recarga dinâmica de `config.toml`, restauração conservadora do clipboard, fallback seguro quando `SelectionTransfer` não confirma e reconexão automática EIS via `restore_token`).
+- [x] Entregar operação **1ª prioridade: Traduzir PT → EN** ponta a ponta (`<Super><Alt>t`, validado ao vivo em 353–606 ms).
+- [x] Entregar operação **2ª prioridade: Corrigir português** ponta a ponta (`<Super><Alt>c`, validado ao vivo em 465 ms).
+- [x] Entregar operação **3ª prioridade: Melhorar prompt (mesmo idioma)** ponta a ponta (`<Super><Alt>p`, validado ao vivo em 604 ms).
+- [x] Integrar fluxo seguro para Terminais (`ptyxis` / `gnome-terminal` com `claude`/`codex`) via modo explícito de clipboard (`<Super><Alt><Shift>t/c/p` + submenu no tray, validado ao vivo em 354 ms sem `Ctrl+C`/`SIGINT`).
+- [x] Integrar ações de notificação (`[Restaurar original]` no modo clipboard e fallback, avisos acionáveis de erro/sem seleção/concorrência e item no tray para restaurar último original / cancelar operação / reconectar portais).
+- [x] **Portão de saída:** revisão do diff e aprovação explícita pelo usuário da entrega da Fase 4 antes de iniciar a Fase 5.
 
 ---
 

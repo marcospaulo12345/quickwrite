@@ -1,21 +1,50 @@
 mod ipc;
 mod launcher;
+mod notify;
+mod orchestrator;
 mod tray;
+mod wayland;
 
 use std::fs;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use ksni::TrayMethods;
-use quickwrite_core::config::{default_config_path, load_or_create_at};
-use quickwrite_core::core::AppStatus;
+use quickwrite_core::config::{default_config_path, default_restore_token_path, load_or_create_at};
+use quickwrite_core::core::{AppStatus, ShortcutAction};
 use quickwrite_core::logging::{default_log_dir, init_logging};
+use quickwrite_core::secrets::Oo7SecretStore;
 use tokio::sync::mpsc;
 
 use crate::ipc::{
     CMD_OPEN_SETTINGS, bind_daemon_socket, default_socket_path, read_command,
     try_notify_running_daemon,
 };
+use crate::notify::{DesktopNotifier, Notifier};
+use crate::orchestrator::{
+    DesktopSession, LiveProviderFactory, Orchestrator, ProviderFactory, StatusSink,
+};
 use crate::tray::{DaemonCommand, QuickWriteTray};
+use crate::wayland::session::WaylandDesktopSession;
+use crate::wayland::shortcuts::start_shortcut_listener;
+
+struct TrayStatusSink {
+    handle: Option<ksni::Handle<QuickWriteTray>>,
+}
+
+impl StatusSink for TrayStatusSink {
+    fn update_ui_state(&self, status: AppStatus, is_busy: bool, has_last_original: bool) {
+        if let Some(handle) = self.handle.clone() {
+            tokio::spawn(async move {
+                let _ = handle
+                    .update(move |tray| {
+                        tray.set_ui_state(status, is_busy, has_last_original);
+                    })
+                    .await;
+            });
+        }
+    }
+}
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -95,11 +124,70 @@ async fn main() -> ExitCode {
         }
     };
 
+    let notifier: Arc<dyn Notifier> = Arc::new(DesktopNotifier::new(cmd_tx.clone()));
+    let status_sink: Arc<dyn StatusSink> = Arc::new(TrayStatusSink {
+        handle: tray_handle.clone(),
+    });
+
+    let wayland_session = Arc::new(WaylandDesktopSession::new(default_restore_token_path()));
+
+    // Forward GlobalShortcuts portal activations straight into DaemonCommand.
+    let (shortcut_tx, mut shortcut_rx) = mpsc::unbounded_channel::<ShortcutAction>();
+    let mut shortcut_handle = match start_shortcut_listener(
+        &loaded_config.config.shortcuts,
+        shortcut_tx.clone(),
+    )
+    .await
+    {
+        Ok(h) => Some(h),
+        Err(err) => {
+            tracing::error!(
+                target: "quickwrite::shortcuts",
+                error = %err,
+                "failed to initialize GlobalShortcuts portal"
+            );
+            status_sink.update_ui_state(AppStatus::Error, false, false);
+            notifier.error(
+                    "QuickWrite: Atalhos indisponíveis",
+                    "Não foi possível registrar atalhos no GNOME (verifique o arquivo .desktop e tente 'Reconectar Portais').",
+                );
+            None
+        }
+    };
+
+    // Connect RemoteDesktop + PortalClipboard immediately on startup (clean onboarding and
+    // immediate clipboard MIME tracking), with automatic reconnect via restore_token if dropped.
+    if let Err(err) = wayland_session.connect_or_reconnect().await {
+        tracing::error!(
+            target: "quickwrite::wayland",
+            error = %err,
+            "failed to start RemoteDesktop + Clipboard portal session at startup"
+        );
+        status_sink.update_ui_state(AppStatus::Error, false, false);
+        notifier.error(
+            "QuickWrite: Portal Wayland pendente",
+            "Permissão de teclado/clipboard não concedida. Clique em 'Reconectar Portais' no ícone da barra superior.",
+        );
+    }
+
+    let secret_store = Arc::new(Oo7SecretStore::new());
+    let provider_factory: Arc<dyn ProviderFactory> =
+        Arc::new(LiveProviderFactory::new(secret_store));
+
+    let orchestrator = Arc::new(Orchestrator::new(
+        config_path.clone(),
+        Arc::clone(&wayland_session) as Arc<dyn DesktopSession>,
+        provider_factory,
+        Arc::clone(&notifier),
+        Arc::clone(&status_sink),
+    ));
+
     tracing::info!(
         target: "quickwrite::lifecycle",
         pid = std::process::id(),
         socket = %socket_path.display(),
-        "quickwrite pure-Rust daemon started silently (0 WebKitGTK memory)"
+        shortcuts_ready = shortcut_handle.is_some(),
+        "quickwrite pure-Rust daemon started (0 WebKitGTK memory)"
     );
 
     // Accept secondary-instance requests over Unix socket.
@@ -145,8 +233,71 @@ async fn main() -> ExitCode {
                 tracing::info!(target: "quickwrite::lifecycle", "SIGTERM received; shutting down daemon");
                 break;
             }
+            Some(action) = shortcut_rx.recv() => {
+                let orch = Arc::clone(&orchestrator);
+                tokio::spawn(async move {
+                    orch.execute_action(action).await;
+                });
+            }
             Some(cmd) = cmd_rx.recv() => {
                 match cmd {
+                    DaemonCommand::TriggerAction(action) => {
+                        let orch = Arc::clone(&orchestrator);
+                        tokio::spawn(async move {
+                            orch.execute_action(action).await;
+                        });
+                    }
+                    DaemonCommand::CancelActive => {
+                        orchestrator.cancel_active();
+                    }
+                    DaemonCommand::RestoreLastOriginal => {
+                        let orch = Arc::clone(&orchestrator);
+                        tokio::spawn(async move {
+                            orch.restore_last_original().await;
+                        });
+                    }
+                    DaemonCommand::ReconnectPortals => {
+                        let fresh_cfg = load_or_create_at(&config_path);
+                        let mut all_ok = true;
+                        match start_shortcut_listener(&fresh_cfg.config.shortcuts, shortcut_tx.clone()).await {
+                            Ok(h) => shortcut_handle = Some(h),
+                            Err(err) => {
+                                all_ok = false;
+                                tracing::error!(
+                                    target: "quickwrite::shortcuts",
+                                    error = %err,
+                                    "failed to reconnect GlobalShortcuts portal"
+                                );
+                            }
+                        }
+                        if let Err(err) = wayland_session.connect_or_reconnect().await {
+                            all_ok = false;
+                            tracing::error!(
+                                target: "quickwrite::wayland",
+                                error = %err,
+                                "failed to reconnect RemoteDesktop + Clipboard portal"
+                            );
+                        }
+                        let new_status = if !all_ok {
+                            notifier.error(
+                                "QuickWrite: Reconexão falhou",
+                                "Não foi possível reconectar os Portais Wayland.",
+                            );
+                            AppStatus::Error
+                        } else if fresh_cfg.warning.is_some() {
+                            AppStatus::ConfigWarning
+                        } else if !fresh_cfg.config.provider.is_ready_for_requests() {
+                            AppStatus::NotConfigured
+                        } else {
+                            notifier.info("QuickWrite", "Portais Wayland reconectados.");
+                            AppStatus::Ready
+                        };
+                        status_sink.update_ui_state(
+                            new_status,
+                            false,
+                            orchestrator.has_last_original(),
+                        );
+                    }
                     DaemonCommand::OpenSettings { activation_token } => {
                         launcher::spawn_settings_ui(activation_token);
                     }
@@ -159,6 +310,7 @@ async fn main() -> ExitCode {
         }
     }
 
+    drop(shortcut_handle);
     ipc_task.abort();
     if let Some(handle) = tray_handle {
         handle.shutdown().await;

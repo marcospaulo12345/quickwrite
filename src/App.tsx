@@ -114,11 +114,17 @@ function App() {
                 máx. <code>{status.config.limits.max_chars}</code> chars · timeout{" "}
                 <code>{status.config.limits.timeout_ms} ms</code>
               </dd>
-              <dt>Atalhos preferenciais</dt>
+              <dt>Atalhos diretos (GUI)</dt>
               <dd>
                 Traduzir: <code>{status.config.shortcuts.translate_pt_en}</code> · Corrigir:{" "}
                 <code>{status.config.shortcuts.fix_pt}</code> · Prompt:{" "}
                 <code>{status.config.shortcuts.improve_prompt}</code>
+              </dd>
+              <dt>Atalhos clipboard (Terminal)</dt>
+              <dd>
+                Traduzir: <code>{status.config.shortcuts.clipboard_translate_pt_en}</code> ·
+                Corrigir: <code>{status.config.shortcuts.clipboard_fix_pt}</code> · Prompt:{" "}
+                <code>{status.config.shortcuts.clipboard_improve_prompt}</code>
               </dd>
             </dl>
           </section>
