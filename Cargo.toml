@@ -9,3 +9,7 @@ exclude = [
     "poc/wayland-probe",
 ]
 
+[profile.release]
+strip = true
+lto = "thin"
+

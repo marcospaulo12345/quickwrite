@@ -48,7 +48,7 @@ Um requisito só é considerado concluído quando verificado com evidência real
 
 - [x] **AC-21 (Latência API externa HTTPS):** para textos curtos (~50–300 palavras) no modelo padrão via API OpenAI-compatible (Groq): **mediana ≤ 3,0 s** e **p95 ≤ 5,0 s**. *(Medido na Fase 3: `openai/gpt-oss-120b` obteve 649 ms p50 / 880 ms p95; validado ponta a ponta na Fase 4 em 353–606 ms.)*
 - [x] **AC-22 (Carga a frio / VRAM local):** **N/A no MVP v0.1** enquanto execução local (Ollama) estiver adiada ([D-006](DECISIONS.md)).
-- [x] **AC-23 (Consumo de RAM em idle):** com a janela de Configurações fechada, o processo QuickWrite em background consome **≤ 50 MB RSS**. *(Validado na Fase 4 com todos os portais + OpenSSL/TLS ativos: **18,5 MB no boot** e **26,7 MB após uso real na Groq**; reconfirmar no `.deb` da Fase 6.)*
+- [x] **AC-23 (Consumo de RAM em idle):** com a janela de Configurações fechada, o processo QuickWrite em background consome **≤ 50 MB RSS**. *(Reconfirmado na Fase 6 no `.deb` instalado `/usr/bin/quickwrite`: **19,0 MB RSS idle** e **26,7–27,5 MB pós-uso real**; [PHASE6_AUDIT.md](PHASE6_AUDIT.md).)*
 - [x] **AC-24 (WebView sob demanda):** abrir e fechar a janela de Configurações libera o processo/memória da WebView, retornando ao patamar idle (≤ 50 MB RSS). *(Validado na Fase 2 e revalidado na Fase 5 com a UI completa de 4 abas: `quickwrite-settings` encerra com status 0, **0 processos WebKitGTK vivos**, daemon em **27,5 MB RSS**.)*
 
 ---
@@ -66,6 +66,6 @@ Um requisito só é considerado concluído quando verificado com evidência real
 ## 6. Empacotamento, testes e Definição de Pronto (DoD)
 
 - [x] **AC-30 (Testes automatizados):** testes unitários e de integração (mascaramento, validação de placeholders/inline code, provedor OpenAI-compat, `GET /models` e teste de conexão, validação HTTPS, autostart XDG, IPC Unix socket, config/sanitização de logs, orquestrador/concorrência/fallback/modo terminal) passam 100% (**46/46** `cargo test --workspace` + `clippy` + `tsc` + `eslint` + `vite build`).
-- [ ] **AC-31 (Instalação limpa `.deb`):** pacote `.deb` instala sem erros no Ubuntu 26.04, registra `.desktop` com App ID reverse-DNS reconhecido pelo `GlobalShortcuts` portal, funciona sem `sudo` e respeita a opção de autostart.
-- [ ] **AC-32 (Aprovação final):** todos os critérios acima verificados com resultados reais (sem afirmações não testadas) e aprovados explicitamente pelo usuário após revisão de diff e uso real.
+- [x] **AC-31 (Instalação limpa `.deb`):** pacote `.deb` (`target/debian/quickwrite_0.1.0_amd64.deb`, 8,0 MB, gerado via `scripts/build-deb.sh`) instala sem erros no Ubuntu 26.04 (`sudo apt install`), registra `/usr/share/applications/io.github.marcospaulo12345.QuickWrite.desktop` reconhecido pelo `GlobalShortcuts` portal (sem override em `~/.local/share/applications/`), funciona sem `sudo` e respeita a opção de autostart XDG. *(Validado na Fase 6; [PHASE6_AUDIT.md](PHASE6_AUDIT.md).)*
+- [x] **AC-32 (Aprovação final):** todos os critérios acima verificados com resultados reais (sem afirmações não testadas) e aprovados explicitamente pelo usuário após revisão de diff e uso real. *(Aprovado em 2026-12-28 — QuickWrite v0.1.0 concluído.)*
 

@@ -1,6 +1,7 @@
 # Rust build artifacts
 target/
 **/target/
+*.deb
 
 # Node / frontend (future Phase 2)
 node_modules/

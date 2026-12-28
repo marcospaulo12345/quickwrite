@@ -1,6 +1,6 @@
 # Riscos, mitigações e questões abertas — QuickWrite
 
-**Status:** Atualizado após a **Fase 5** (2026-12-28; UI de Configurações completa em 4 abas validada ao vivo com **0 processos WebKitGTK pós-fechamento**, daemon em **27,5 MB RSS** e correção de leitura/escrita `O_NONBLOCK` no `PortalClipboard`). Revisar novamente na Fase 6.
+**Status:** Atualizado na entrega final **v0.1.0 (Fase 6)** em 2026-12-28 ([PHASE6_AUDIT.md](PHASE6_AUDIT.md)). Todos os riscos críticos do MVP mitigados e verificados no pacote `.deb` instalado.
 
 ---
 
@@ -44,8 +44,11 @@
 - **WebView sob demanda com UI completa e `custom-protocol`:** ✅ validado — compilar `quickwrite-settings` com `--features custom-protocol` embute o bundle `dist/` (sem depender de `localhost:1420`); ao fechar no `X`, o subprocesso encerra com status 0 (**0 processos WebKitGTK vivos**) e o daemon permanece em **27,5 MB RSS**.
 - **Leitura de pipes `O_NONBLOCK` no `PortalClipboard` (`os error 11`):** ✅ corrigido — `SelectionRead` e `SelectionWrite` agora tratam `ErrorKind::WouldBlock` com backoff curto de 4 ms dentro do timeout de 2 s.
 
-### A observar na Fase 6 (Empacotamento `.deb`)
-- Confirmar empacotamento conjunto dos 2 binários irmãos (`/usr/bin/quickwrite` e `/usr/bin/quickwrite-settings`) + `/usr/share/applications/io.github.marcospaulo12345.QuickWrite.desktop` e persistência de `restore_token` após reboot completo do sistema.
+### Resolvidas na Fase 6 (2026-12-28 — ver [PHASE6_AUDIT.md](PHASE6_AUDIT.md))
+- **Empacotamento `.deb` de 2 processos e `.desktop` reverse-DNS:** ✅ resolvido — `scripts/build-deb.sh` (`dpkg-deb --root-owner-group`) gera `quickwrite_0.1.0_amd64.deb` (8,0 MB) instalando `/usr/bin/quickwrite`, `/usr/bin/quickwrite-settings` (`custom-protocol`), `/usr/share/applications/io.github.marcospaulo12345.QuickWrite.desktop` único validado e ícones `hicolor`. Instalação limpa validada sem override em `~/.local/share/applications/`, medindo **19,0 MB RSS idle** no `/usr/bin/quickwrite` stripped.
+
+### Pontos de observação contínua pós-v0.1
+- **Persistência de `restore_token` após reboot físico completo:** validada entre reinícios do processo (5–10 ms) e em reconexão automática após desconexão EIS (6–8 ms); caso o GNOME invalide o token após reboot ou atualização de portal, o fluxo renova o token automaticamente.
 
 ---
 

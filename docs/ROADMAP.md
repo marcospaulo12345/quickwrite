@@ -1,6 +1,6 @@
 # Roadmap — QuickWrite (MVP v0.1)
 
-**Status:** Fases 0, 1, 2, 3, 4 e 5 aprovadas e concluídas (Fase 5 validada ao vivo no Ubuntu 26.04 / GNOME 50 em 2026-12-28: janela de Configurações sob demanda em 4 abas, teste de conexão real em 624 ms, `GET /models`, autostart XDG, sync via Unix socket, tray com detalhe de erro + ação `[Abrir Configurações]`, **0 processos WebKitGTK vivos após fechar no `X`** e daemon em **27,5 MB RSS**, 46/46 testes). Próximo passo: `/grill-me` da Fase 6 (Qualidade, auditoria de privacidade e entrega `.deb` v0.1).
+**Status:** **QuickWrite MVP v0.1.0 concluído e aprovado** (Fases 0–6 fechadas em 2026-12-28: `quickwrite_0.1.0_amd64.deb` 8,0 MB instalado limpo no Ubuntu 26.04, **19,0 MB RSS idle**, 0 processos WebKitGTK pós-fechamento, 46/46 testes, `ZERO_SECRETS_FOUND` — ver [PHASE6_AUDIT.md](PHASE6_AUDIT.md)).
 
 **Regra de execução:** cada entrega deve seguir [GRILLING_WORKFLOW.md](GRILLING_WORKFLOW.md) (uma entrega pequena por vez, plano aprovado antes de editar/instalar, revisão de diff e testes reais executados).
 
@@ -85,10 +85,10 @@
 **Objetivo:** verificar todos os critérios de `docs/ACCEPTANCE_CRITERIA.md` e gerar instalação limpa no Ubuntu 26.04.
 *Dependência:* Fase 5 concluída.
 
-- [ ] Executar suite completa de testes automatizados (unitários + integração).
-- [ ] Executar matriz manual de testes nos aplicativos-alvo (`antigravity`/`zed`/`code`, `firefox`, chat, `ptyxis`/`gnome-terminal`).
-- [ ] Executar auditoria de privacidade/segurança (inspeção de logs, `config.toml`, Keyring, bloqueio HTTP externo, bloqueio de envio sem `privacy_acknowledged`).
-- [ ] Medir latência final (mediana/p95 via API) e RAM em idle.
-- [ ] Gerar pacote **`.deb`**, realizar instalação limpa no Ubuntu 26.04 e validar `.desktop` + Portais XDG + autostart opcional.
-- [ ] Atualizar `README.md` com instruções de uso, requisitos e versão v0.1.
-- [ ] **Portão de saída:** todos os itens de `docs/ACCEPTANCE_CRITERIA.md` marcados como aprovados e revisão final do usuário concluída.
+- [x] Executar suite completa de testes automatizados (unitários + integração: **46/46** `cargo test`, `clippy`, `fmt`, `tsc`, `eslint`, `vite build`).
+- [x] Executar matriz manual de testes nos aplicativos-alvo (`antigravity`, `firefox`, chat, `ptyxis`/`gnome-terminal`) e no pacote `.deb` instalado (`/usr/bin/quickwrite`).
+- [x] Executar auditoria de privacidade/segurança (`ZERO_SECRETS_FOUND` em logs e `config.toml`, Keyring `oo7`, permissões `0600` em `restore_token` e `quickwrite.sock`, bloqueio HTTP externo e bloqueio sem `privacy_acknowledged`).
+- [x] Medir latência final (benchmark 649 ms p50 / 880 ms p95; instalado 617 ms) e RAM em idle (**19,0 MB RSS** no `/usr/bin/quickwrite` stripped).
+- [x] Gerar pacote **`.deb`** (`scripts/build-deb.sh` → `quickwrite_0.1.0_amd64.deb`, 8,0 MB), realizar instalação limpa no Ubuntu 26.04 (sem override em `~/.local/share/applications/`) e validar `/usr/share/applications/io.github.marcospaulo12345.QuickWrite.desktop` + Portais XDG + subprocesso `/usr/bin/quickwrite-settings`.
+- [x] Atualizar `README.md` com instruções de uso, requisitos e versão v0.1 e registrar relatório final em [PHASE6_AUDIT.md](PHASE6_AUDIT.md).
+- [x] **Portão de saída:** revisão final do diff e aprovação explícita pelo usuário encerrando a entrega v0.1.

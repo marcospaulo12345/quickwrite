@@ -2,10 +2,9 @@
 Type=Application
 Name=QuickWrite
 Comment=Assistente leve de escrita e tradução técnica para Ubuntu Wayland
-Exec=quickwrite
-Icon=accessories-text-editor
+Exec=/usr/bin/quickwrite
+Icon=io.github.marcospaulo12345.QuickWrite
 Terminal=false
 Categories=Utility;
 StartupNotify=false
 StartupWMClass=io.github.marcospaulo12345.QuickWrite
-
