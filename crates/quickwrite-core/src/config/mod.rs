@@ -9,6 +9,9 @@ pub const APP_ID: &str = "io.github.marcospaulo12345.QuickWrite";
 pub const DEFAULT_MAX_CHARS: usize = 8_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 pub const DEFAULT_CLIPBOARD_RESTORE_DELAY_MS: u64 = 80;
+pub const DEFAULT_PROVIDER_NAME: &str = "Groq";
+pub const DEFAULT_PROVIDER_BASE_URL: &str = "https://api.groq.com/openai/v1";
+pub const DEFAULT_PROVIDER_MODEL: &str = "openai/gpt-oss-120b";
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -20,10 +23,14 @@ pub enum ConfigError {
     Serialize(#[from] toml::ser::Error),
     #[error("invalid URL '{url}': {reason}")]
     InvalidUrl { url: String, reason: String },
-    #[error("external provider URL '{0}' must use https://")]
+    #[error("provider URL '{0}' must not embed credentials")]
+    CredentialsInUrl(String),
+    #[error(
+        "external provider URL '{0}' must use https:// (http:// is only allowed for localhost/127.0.0.1/::1)"
+    )]
     InsecureExternalUrl(String),
-    #[error("local provider HTTP URL '{0}' is only allowed for localhost/127.0.0.1/::1")]
-    NonLoopbackLocalHttp(String),
+    #[error("provider model cannot be empty when privacy_acknowledged is enabled")]
+    EmptyModel,
     #[error("invalid limit '{field}': {reason}")]
     InvalidLimit { field: &'static str, reason: String },
     #[error("restore token cannot be empty")]
@@ -66,42 +73,47 @@ impl Default for LimitsConfig {
     }
 }
 
+/// Extensible provider backend kind.
+///
+/// Phase 3 operates API-only via `OpenAiCompat`, keeping this enum ready to support
+/// a local backend (e.g. Ollama) in the future without breaking the config schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum LocalProviderKind {
+pub enum ProviderKind {
     #[default]
-    Ollama,
+    #[serde(rename = "openai_compat")]
     OpenAiCompat,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct LocalProviderConfig {
-    pub kind: LocalProviderKind,
-    pub base_url: String,
-    pub model: String,
-    pub keep_alive: String,
-}
-
-impl Default for LocalProviderConfig {
-    fn default() -> Self {
-        Self {
-            kind: LocalProviderKind::Ollama,
-            base_url: "http://127.0.0.1:11434".to_owned(),
-            model: "qwen2.5:3b".to_owned(),
-            keep_alive: "5m".to_owned(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct ExternalProviderConfig {
-    pub enabled: bool,
+pub struct ProviderConfig {
+    pub kind: ProviderKind,
     pub name: String,
     pub base_url: String,
     pub model: String,
     pub privacy_acknowledged: bool,
+}
+
+impl Default for ProviderConfig {
+    fn default() -> Self {
+        Self {
+            kind: ProviderKind::OpenAiCompat,
+            name: DEFAULT_PROVIDER_NAME.to_owned(),
+            base_url: DEFAULT_PROVIDER_BASE_URL.to_owned(),
+            model: DEFAULT_PROVIDER_MODEL.to_owned(),
+            privacy_acknowledged: false,
+        }
+    }
+}
+
+impl ProviderConfig {
+    /// Returns true when the non-secret provider config is ready to send requests
+    /// (API key presence is verified separately via `SecretStore`).
+    pub fn is_ready_for_requests(&self) -> bool {
+        self.privacy_acknowledged
+            && !self.base_url.trim().is_empty()
+            && !self.model.trim().is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,8 +140,7 @@ impl Default for BehaviorConfig {
 pub struct AppConfig {
     pub shortcuts: ShortcutConfig,
     pub limits: LimitsConfig,
-    pub local_provider: LocalProviderConfig,
-    pub external_provider: ExternalProviderConfig,
+    pub provider: ProviderConfig,
     pub behavior: BehaviorConfig,
 }
 
@@ -143,11 +154,20 @@ pub struct LoadedConfig {
     pub warning: Option<String>,
 }
 
+/// Validates provider endpoint URL policy:
+/// - `https://` is allowed for any valid host.
+/// - `http://` is allowed ONLY for loopback hosts (`localhost`, `127.0.0.1`, `[::1]`)
+///   when `allow_loopback_http` is true.
+/// - Embedded URL credentials (`user:pass@host`) are always rejected.
 pub fn validate_url_policy(raw_url: &str, allow_loopback_http: bool) -> Result<(), ConfigError> {
     let parsed = Url::parse(raw_url).map_err(|err| ConfigError::InvalidUrl {
         url: raw_url.to_owned(),
         reason: err.to_string(),
     })?;
+
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(ConfigError::CredentialsInUrl(raw_url.to_owned()));
+    }
 
     let host = parsed.host_str().ok_or_else(|| ConfigError::InvalidUrl {
         url: raw_url.to_owned(),
@@ -157,15 +177,12 @@ pub fn validate_url_policy(raw_url: &str, allow_loopback_http: bool) -> Result<(
     match parsed.scheme() {
         "https" => Ok(()),
         "http" => {
-            if !allow_loopback_http {
-                return Err(ConfigError::InsecureExternalUrl(raw_url.to_owned()));
-            }
             let is_loopback =
                 host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]";
-            if is_loopback {
+            if allow_loopback_http && is_loopback {
                 Ok(())
             } else {
-                Err(ConfigError::NonLoopbackLocalHttp(raw_url.to_owned()))
+                Err(ConfigError::InsecureExternalUrl(raw_url.to_owned()))
             }
         }
         other => Err(ConfigError::InvalidUrl {
@@ -173,6 +190,17 @@ pub fn validate_url_policy(raw_url: &str, allow_loopback_http: bool) -> Result<(
             reason: format!("unsupported scheme '{other}'"),
         }),
     }
+}
+
+/// Returns true if the URL points to a remote (non-loopback) host.
+pub fn is_remote_url(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return true;
+    };
+    let Some(host) = parsed.host_str() else {
+        return true;
+    };
+    !(host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]")
 }
 
 impl AppConfig {
@@ -196,11 +224,10 @@ impl AppConfig {
             });
         }
 
-        validate_url_policy(&self.local_provider.base_url, true)?;
+        validate_url_policy(self.provider.base_url.trim(), true)?;
 
-        let ext_url = self.external_provider.base_url.trim();
-        if self.external_provider.enabled || !ext_url.is_empty() {
-            validate_url_policy(ext_url, false)?;
+        if self.provider.privacy_acknowledged && self.provider.model.trim().is_empty() {
+            return Err(ConfigError::EmptyModel);
         }
 
         Ok(())
@@ -401,19 +428,21 @@ mod tests {
 
     #[test]
     fn enforces_https_on_external_urls_and_loopback_on_local_http() {
-        assert!(validate_url_policy("http://127.0.0.1:11434", true).is_ok());
-        assert!(validate_url_policy("http://localhost:11434", true).is_ok());
-        assert!(validate_url_policy("http://[::1]:11434", true).is_ok());
-        assert!(validate_url_policy("https://ollama.internal.local", true).is_ok());
+        assert!(validate_url_policy("https://api.groq.com/openai/v1", true).is_ok());
+        assert!(validate_url_policy("http://127.0.0.1:8080/v1", true).is_ok());
+        assert!(validate_url_policy("http://localhost:8080/v1", true).is_ok());
+        assert!(validate_url_policy("http://[::1]:8080/v1", true).is_ok());
         assert!(matches!(
-            validate_url_policy("http://192.168.1.20:11434", true),
-            Err(ConfigError::NonLoopbackLocalHttp(_))
-        ));
-
-        assert!(validate_url_policy("https://api.groq.com/openai/v1", false).is_ok());
-        assert!(matches!(
-            validate_url_policy("http://api.groq.com/openai/v1", false),
+            validate_url_policy("http://192.168.1.20:8080/v1", true),
             Err(ConfigError::InsecureExternalUrl(_))
+        ));
+        assert!(matches!(
+            validate_url_policy("http://api.groq.com/openai/v1", true),
+            Err(ConfigError::InsecureExternalUrl(_))
+        ));
+        assert!(matches!(
+            validate_url_policy("https://user:secret@api.groq.com/openai/v1", true),
+            Err(ConfigError::CredentialsInUrl(_))
         ));
         assert!(matches!(
             validate_url_policy("http://127.0.0.1:8080", false),
@@ -427,17 +456,23 @@ mod tests {
         let path = dir.join("config.toml");
 
         let mut cfg = AppConfig::default();
-        cfg.external_provider.enabled = true;
-        cfg.external_provider.base_url = "http://api.example.com/v1".to_owned();
+        cfg.provider.privacy_acknowledged = true;
+        cfg.provider.base_url = "http://api.example.com/v1".to_owned();
         assert!(matches!(
             save_at(&path, &cfg),
             Err(ConfigError::InsecureExternalUrl(_))
         ));
         assert!(!path.exists());
 
+        cfg.provider.base_url = "https://api.groq.com/openai/v1".to_owned();
+        cfg.provider.model = "   ".to_owned();
+        assert!(matches!(save_at(&path, &cfg), Err(ConfigError::EmptyModel)));
+        assert!(!path.exists());
+
         // Manually written insecure external URL must produce warning without clobbering disk.
         fs::create_dir_all(&dir).unwrap();
-        let manual = "[external_provider]\nenabled = true\nbase_url = \"http://api.example.com\"\n";
+        let manual =
+            "[provider]\nprivacy_acknowledged = true\nbase_url = \"http://api.example.com\"\n";
         fs::write(&path, manual).unwrap();
         let loaded = load_or_create_at(&path);
         assert!(loaded.warning.is_some());

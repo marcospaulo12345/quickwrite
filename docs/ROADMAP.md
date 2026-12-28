@@ -1,6 +1,6 @@
 # Roadmap — QuickWrite (MVP v0.1)
 
-**Status:** Fases 0, 1 e 2 aprovadas e concluídas (2026-12-15 — **17,5–17,6 MB RSS idle** via arquitetura de 2 processos). Próximo passo: `/grill-me` da Fase 3 (Núcleo de texto, provedores de IA e benchmark local).
+**Status:** Fases 0, 1, 2 e 3 aprovadas e concluídas (Fase 3 concluída em 2026-12-28: pipeline determinístico + `OpenAiCompatProvider` + benchmark real na Groq aprovando `openai/gpt-oss-120b` em **649 ms p50 / 880 ms p95**, 18/18 e 0% preâmbulos). Próximo passo: `/grill-me` da Fase 4 (Operações do MVP e integração ponta a ponta).
 
 **Regra de execução:** cada entrega deve seguir [GRILLING_WORKFLOW.md](GRILLING_WORKFLOW.md) (uma entrega pequena por vez, plano aprovado antes de editar/instalar, revisão de diff e testes reais executados).
 
@@ -40,17 +40,17 @@
 
 ---
 
-## Fase 3 — Núcleo de texto, provedores de IA e benchmark local
-**Objetivo:** entregar o pipeline confiável de mascaramento + provedores e escolher o modelo local com dados reais.
-*Dependência:* Fase 2 concluída; instalação do Ollama autorizada pelo usuário.
+## Fase 3 — Núcleo de texto, provedor de IA (API-only) e benchmark real na Groq
+**Objetivo:** entregar o pipeline determinístico de mascaramento + provedor genérico `OpenAiCompatProvider` (mantendo `AiProvider` extensível para local no futuro) e escolher o modelo padrão com dados reais da Groq.
+*Dependência:* Fase 2 concluída; pivot para modo API-only aprovado pelo usuário (motor local/Ollama adiado para poupar memória do PC).
 
-- [ ] Implementar módulo determinístico de pré/pós-processamento: limite configurável de caracteres, mascaramento byte a byte de `` ```...``` `` e URLs, validação de placeholders e verificação de `` `inline code` ``.
-- [ ] Implementar trait `AiProvider`, `OllamaProvider` (`/api/chat` com `keep_alive`, timeout e cancelamento) e `OpenAiCompatProvider` (com validação estrita de HTTPS para hosts não-loopback).
-- [ ] Criar bateria fixa de benchmark (≥ 15 casos reais, 5 por operação, com código, URLs, flags e identificadores).
-- [ ] Executar benchmark na RTX 3050 (4 GiB VRAM) comparando candidatos 3B–4B Q4_K_M (ex.: `qwen2.5:3b`/`qwen3:4b`, `gemma3:4b`, modelo PT/EN ~4B) medindo latência aquecida/fria, VRAM e qualidade.
-- [ ] Registrar modelo padrão escolhido em `docs/DECISIONS.md` (fechando D-006).
-- [ ] Implementar fluxo de erro/indisponibilidade local com notificação interativa pedindo consentimento explícito antes de enviar para API externa cadastrada.
-- [ ] **Portão de saída:** testes automatizados do mascaramento e provedores em verde + benchmark documentado atingindo metas de latência e qualidade.
+- [x] Atualizar `AppConfig` para schema limpo `[provider]` (`kind` extensível, HTTPS externo obrigatório, `privacy_acknowledged`) e sincronizar `AppStatus` no daemon e na UI diagnóstica.
+- [x] Implementar módulo determinístico de pré/pós-processamento em Rust puro (sem `regex`): limite configurável de caracteres Unicode, mascaramento byte a byte de `` ```...``` ``/`~~~...~~~` e URLs com prevenção de colisão, validação de placeholders, verificação determinística de `` `inline code` `` e normalização segura de NBSP/NNBSP.
+- [x] Implementar trait `AiProvider`, prompts cirúrgicos com delimitação `<text>...</text>`, `OpenAiCompatProvider` (`/chat/completions`, fail-fast 0 retries, timeout, `CancellationToken`, sem redirects, chave via GNOME Keyring `oo7`) e pipeline integrado `run_transform_pipeline`.
+- [x] Criar bateria fixa de benchmark com **18 casos reais** (6 por operação, com blocos cercados, `` `inline code` ``, URLs, flags, identificadores e prompts imperativos) e runner CLI (`examples/benchmark.rs`).
+- [x] Executar benchmark real na Groq comparando os 3 modelos de texto ativos (`openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, `openai/gpt-oss-20b`), medindo latência p50/p95, integridade e qualidade ([PHASE3_BENCHMARK.md](PHASE3_BENCHMARK.md)).
+- [x] Documentar resultados e recomendar modelo padrão (`openai/gpt-oss-120b`: 18/18, 0% preâmbulos, 649 ms p50 / 880 ms p95) em [DECISIONS.md](DECISIONS.md).
+- [x] **Portão de saída:** revisão do diff e aprovação explícita pelo usuário do modelo padrão (`openai/gpt-oss-120b`) e da entrega da Fase 3 antes de iniciar a Fase 4.
 
 ---
 
@@ -63,7 +63,7 @@
 - [ ] Entregar operação **2ª prioridade: Corrigir português** ponta a ponta.
 - [ ] Entregar operação **3ª prioridade: Melhorar prompt (mesmo idioma)** ponta a ponta.
 - [ ] Integrar fluxo seguro para Terminais (`ptyxis` / `gnome-terminal` com `claude`/`codex`) conforme resultado da Fase 1.
-- [ ] Integrar ações de notificação (restaurar original no clipboard / consentimento de API externa).
+- [ ] Integrar ações de notificação (restaurar último original no clipboard / erros acionáveis da API).
 - [ ] **Portão de saída:** todas as 3 operações funcionando ponta a ponta em IDE, navegador, chat e terminal sem corromper texto nem enviar `Ctrl+C` ao terminal.
 
 ---
@@ -74,10 +74,9 @@
 
 - [ ] Construir janela de Configurações em React/TypeScript (criada sob demanda):
   - Atalhos (visualização/reconfiguração via Portal GlobalShortcuts);
-  - Provedor local (URL, modelo, `keep_alive`, teste de conexão);
-  - Provedor externo opcional (URL HTTPS, modelo, chave salva no GNOME Keyring, aviso explícito de privacidade, teste de conexão);
+  - Provedor de IA OpenAI-compatible (preset Groq/outro, URL HTTPS, modelo, chave salva no GNOME Keyring, aviso explícito + aceite de privacidade, teste de conexão);
   - Limites e comportamento (teto de caracteres, timeout, restauração de clipboard, autostart XDG).
-- [ ] Refinar estados visuais do ícone tray (`Idle/Local`, `Processando`, `Erro`) e mensagens de erro acionáveis.
+- [ ] Refinar estados visuais do ícone tray (`Pronto`, `Não configurado`, `Processando`, `Erro`) e mensagens de erro acionáveis.
 - [ ] **Portão de saída:** fluxo completo de configuração testado sem tocar manualmente em `config.toml` e confirmação de destruição da WebView ao fechar.
 
 ---
@@ -88,8 +87,8 @@
 
 - [ ] Executar suite completa de testes automatizados (unitários + integração).
 - [ ] Executar matriz manual de testes nos aplicativos-alvo (`antigravity`/`zed`/`code`, `firefox`, chat, `ptyxis`/`gnome-terminal`).
-- [ ] Executar auditoria de privacidade/segurança (inspeção de logs, `config.toml`, Keyring, bloqueio HTTP externo, teste 100% offline com rede desligada).
-- [ ] Medir latência final (mediana/p95/cold start) e RAM em idle.
+- [ ] Executar auditoria de privacidade/segurança (inspeção de logs, `config.toml`, Keyring, bloqueio HTTP externo, bloqueio de envio sem `privacy_acknowledged`).
+- [ ] Medir latência final (mediana/p95 via API) e RAM em idle.
 - [ ] Gerar pacote **`.deb`**, realizar instalação limpa no Ubuntu 26.04 e validar `.desktop` + Portais XDG + autostart opcional.
 - [ ] Atualizar `README.md` com instruções de uso, requisitos e versão v0.1.
 - [ ] **Portão de saída:** todos os itens de `docs/ACCEPTANCE_CRITERIA.md` marcados como aprovados e revisão final do usuário concluída.

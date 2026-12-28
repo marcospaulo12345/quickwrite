@@ -24,9 +24,9 @@ impl Operation {
 #[serde(rename_all = "snake_case")]
 #[allow(dead_code)]
 pub enum AppStatus {
-    IdleLocal,
+    Ready,
+    NotConfigured,
     Processing,
-    CloudActive,
     ConfigWarning,
     Error,
 }
@@ -34,9 +34,9 @@ pub enum AppStatus {
 impl AppStatus {
     pub fn tray_label(self) -> &'static str {
         match self {
-            AppStatus::IdleLocal => "Status: Local (Pronto)",
+            AppStatus::Ready => "Status: Pronto (API)",
+            AppStatus::NotConfigured => "Status: API não configurada",
             AppStatus::Processing => "Status: Processando...",
-            AppStatus::CloudActive => "Status: API externa ativa",
             AppStatus::ConfigWarning => "Status: Aviso na configuração",
             AppStatus::Error => "Status: Erro",
         }

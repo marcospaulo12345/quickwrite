@@ -10,15 +10,8 @@ export interface LimitsConfig {
   clipboard_restore_delay_ms: number;
 }
 
-export interface LocalProviderConfig {
-  kind: "ollama" | "open_ai_compat";
-  base_url: string;
-  model: string;
-  keep_alive: string;
-}
-
-export interface ExternalProviderConfig {
-  enabled: boolean;
+export interface ProviderConfig {
+  kind: "openai_compat";
   name: string;
   base_url: string;
   model: string;
@@ -33,8 +26,7 @@ export interface BehaviorConfig {
 export interface AppConfig {
   shortcuts: ShortcutConfig;
   limits: LimitsConfig;
-  local_provider: LocalProviderConfig;
-  external_provider: ExternalProviderConfig;
+  provider: ProviderConfig;
   behavior: BehaviorConfig;
 }
 

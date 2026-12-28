@@ -1,6 +1,6 @@
 # QuickWrite — Product Brief (MVP v0.1)
 
-**Status:** Especificação consolidada após entrevista de descoberta (`/grill-me` em 2026-12-14). Aguardando revisão final do usuário antes do início da Fase 1.
+**Status:** Especificação consolidada após entrevista de descoberta (`/grill-me` em 2026-12-14) e atualizada na Fase 3 (2026-12-28: modo API-only no MVP v0.1).
 
 ---
 
@@ -81,29 +81,26 @@ As três operações são **estritamente separadas** para garantir previsibilida
 
 ## 6. Preservação de código, identificadores e formatação
 
-- **Proteção híbrida:**
-  - Mascaramento determinístico (pré/pós-processamento em código) de **blocos de código cercados (`` ```...``` ``)** e **URLs**, restaurados byte a byte na saída; se o modelo corromper ou omitir qualquer placeholder, a substituição é abortada com aviso seguro sem tocar no texto original.
-  - Preservação de `` `inline code` ``, caminhos de arquivo, flags de CLI e identificadores (`camelCase`, `snake_case`, `PascalCase`) reforçada por prompt e verificação pós-resposta.
+- **Proteção híbrida determinística (Rust puro, sem `regex`):**
+  - Mascaramento determinístico (pré/pós-processamento em código) de **blocos de código cercados (`` ```...``` `` / `~~~...~~~`)** e **URLs**, com prevenção de colisão de placeholders e restauração byte a byte na saída; se o modelo corromper, duplicar ou omitir qualquer placeholder, a substituição é abortada com aviso seguro sem tocar no texto original.
+  - **`` `inline code` `` mantido visível ao modelo** (para melhor concordância gramatical e contexto) com **verificação determinística pós-resposta** exigindo preservação literal de todos os spans originais (aborto seguro se alterado ou omitido), além de preservação de caminhos de arquivo, flags de CLI e identificadores (`camelCase`, `snake_case`, `PascalCase`).
   - Preservação de estrutura de texto puro e Markdown (parágrafos, quebras de linha, listas).
-- **Limite de tamanho:** teto configurável de caracteres (padrão sugerido: 8.000 caracteres) para proteger latência, VRAM e limites de API contra seleções acidentais de arquivos inteiros.
+- **Limite de tamanho:** teto configurável de caracteres Unicode (padrão: 8.000 caracteres) para proteger latência e cotas de API contra seleções acidentais de arquivos inteiros.
 
 ---
 
 ## 7. Processamento de IA, privacidade e segurança
 
-- **Execução local prioritária (100% offline por padrão):**
-  - Motor local padrão: **Ollama** (aproveitando `keep_alive` para descarregar o modelo da VRAM após ociosidade), por trás de uma interface de provedor desacoplada compatível também com `llama-server`.
-  - Classe de modelo adequada à RTX 3050 (4 GiB VRAM): **3B–4B quantizado (Q4_K_M)**, com modelo exato escolhido via benchmark real na Fase 3.
-- **API externa gratuita (opcional, opt-in explícito):**
-  - Adaptador genérico OpenAI-compatible (suportando provedores como Groq ou OpenRouter).
-  - **Zero fallback silencioso para a nuvem:** quando o motor local falhar ou estiver desligado, o QuickWrite exibe uma notificação com ação explícita perguntando ao usuário se deseja enviar aquele texto para a API externa cadastrada.
-  - Aviso claro sobre políticas de privacidade/treino do provedor ao configurar.
-  - **HTTPS obrigatório** para qualquer endpoint remoto (HTTP permitido somente em `localhost`/`127.0.0.1`).
+- **Execução via API externa no MVP v0.1 (com abstração extensível para motor local futuro):**
+  - Para poupar memória/VRAM do PC do usuário, o MVP v0.1 opera **somente via API externa** usando um adaptador genérico **OpenAI-compatible** (`/chat/completions`, preset padrão **Groq** em `https://api.groq.com/openai/v1`), mantendo a trait `AiProvider` desacoplada para adicionar motor local (ex.: Ollama/`llama-server`) no futuro sem reescrever o núcleo.
+  - **Consentimento explícito único na configuração (`privacy_acknowledged = true`):** nenhuma requisição sai da máquina até que o usuário confirme o aviso de privacidade e cadastre sua chave de API no GNOME Keyring.
+  - Aviso claro sobre políticas de privacidade/treino do provedor ao configurar (Groq não treina modelos com dados do plano gratuito).
+  - **HTTPS obrigatório** para qualquer endpoint remoto (`http://` permitido somente em `localhost`/`127.0.0.1`/`[::1]`), bloqueio de credenciais embutidas na URL e política **fail-fast (0 retries automáticos)**.
 - **Armazenamento, segredos e logs:**
-  - Configurações em `~/.config/quickwrite/config.toml` (XDG).
-  - Chaves de API exclusivamente no **GNOME Keyring (Freedesktop Secret Service)** — nunca em texto plano.
+  - Configurações em `~/.config/quickwrite/config.toml` (XDG), sem credenciais.
+  - Chaves de API exclusivamente no **GNOME Keyring (Freedesktop Secret Service via `oo7`)** — nunca em texto plano.
   - Zero histórico de textos persistido em disco (último original mantido apenas em RAM e descartado ao encerrar).
-  - Logs técnicos em `~/.local/state/quickwrite/` com rotação contendo apenas metadados (timestamp, operação, provedor, latência, tamanho em chars, tipo de erro) — **nunca** texto do usuário, saída da IA ou credenciais.
+  - Logs técnicos em `~/.local/state/quickwrite/logs/` com rotação diária (máx. 5 arquivos) contendo apenas metadados tipados (`AuditEvent`: timestamp, operação, provedor, latência, tamanho em chars, desfecho e classificação de erro) — **nunca** texto do usuário, saída da IA ou credenciais.
 
 ---
 

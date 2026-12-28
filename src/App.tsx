@@ -96,18 +96,18 @@ function App() {
           <section className="card">
             <h2>Configuração Ativa (Resumo)</h2>
             <dl className="grid">
-              <dt>Provedor local</dt>
+              <dt>Provedor de IA</dt>
               <dd>
-                <code>{status.config.local_provider.kind}</code> ·{" "}
-                <code>{status.config.local_provider.base_url}</code> · modelo{" "}
-                <code>{status.config.local_provider.model}</code> (keep_alive:{" "}
-                <code>{status.config.local_provider.keep_alive}</code>)
+                <strong>{status.config.provider.name || "OpenAI-compatible"}</strong> (
+                <code>{status.config.provider.kind}</code>) ·{" "}
+                <code>{status.config.provider.base_url}</code> · modelo{" "}
+                <code>{status.config.provider.model}</code>
               </dd>
-              <dt>API externa</dt>
+              <dt>Consentimento de privacidade</dt>
               <dd>
-                {status.config.external_provider.enabled
-                  ? `${status.config.external_provider.name || "Configurada"} (${status.config.external_provider.base_url})`
-                  : "Desabilitada (100% local / offline por padrão)"}
+                {status.config.provider.privacy_acknowledged
+                  ? "Confirmado (envio autorizado via HTTPS com chave no GNOME Keyring)"
+                  : "Pendente (nenhum texto é enviado até confirmar e cadastrar a chave)"}
               </dd>
               <dt>Limites</dt>
               <dd>

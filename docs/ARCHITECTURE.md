@@ -1,6 +1,6 @@
 # QuickWrite — Arquitetura (MVP v0.1)
 
-**Status:** Arquitetura consolidada após descoberta (`/grill-me` em 2026-12-14), **validada na Fase 1** (Wayland/GNOME 50 em 2026-12-15; [PHASE1_REPORT.md](PHASE1_REPORT.md)) e **refinada/validada na Fase 2** (workspace de 2 processos em 2026-12-15, atingindo **17,6 MB RSS** em idle antes e depois de abrir Configurações).
+**Status:** Arquitetura consolidada após descoberta (`/grill-me` em 2026-12-14), **validada na Fase 1** (Wayland/GNOME 50 em 2026-12-15; [PHASE1_REPORT.md](PHASE1_REPORT.md)), **refinada/validada na Fase 2** (workspace de 2 processos em 2026-12-15, **17,6 MB RSS** em idle) e **atualizada na Fase 3** (2026-12-28: modo API-only via `OpenAiCompatProvider` + pipeline determinístico validado em [PHASE3_BENCHMARK.md](PHASE3_BENCHMARK.md)).
 
 ---
 
@@ -41,8 +41,8 @@ flowchart TB
     Core -->|Leitura/Escrita Zero-Focus-Steal| Clip["xdg-desktop-portal\n(org.freedesktop.portal.Clipboard)"]
     Core -->|Notificações + Ação Consentimento| Notif["org.freedesktop.Notifications"]
 
-    Router -->|Padrão Offline (127.0.0.1)| Ollama["Ollama (/api/chat + keep_alive)\nou llama-server local"]
-    Router -->|Opt-in explícito (HTTPS)| Cloud["API Externa OpenAI-compatible\n(ex.: Groq / OpenRouter)"]
+    Router -->|HTTPS obrigatório + Bearer Keyring| Cloud["API OpenAI-compatible\n(ex.: Groq / OpenRouter)"]
+    Router -.->|Extensível pós-MVP via trait AiProvider| FutureLocal["Motor Local Futuro\n(ex.: Ollama / llama-server)"]
 ```
 
 ---
@@ -55,9 +55,9 @@ flowchart TB
 | **Integrador de Atalhos (Wayland)** | Rust (`ashpd::desktop::global_shortcuts` + `register_host_app`) | Registra identidade host (`org.freedesktop.host.portal.Registry`) com App ID oficial `io.github.marcospaulo12345.QuickWrite` (exige `.desktop` correspondente). Registra e escuta os 3 atalhos diretos configuráveis (e atalhos opcionais de modo clipboard para terminais) via `org.freedesktop.portal.GlobalShortcuts`, aguardando `Deactivated` antes da captura. **Não utiliza `tauri-plugin-global-shortcut`** no GNOME Wayland. |
 | **Integrador de Entrada (Wayland)** | Rust (`ashpd::desktop::remote_desktop` + `reis`/`libei` sobre `tokio::io::unix::AsyncFd`) | Negocia sessão persistente (`PersistMode::ExplicitlyRevoked` + `restore_token`) para injetar `Ctrl+C`/`Ctrl+V` sem `sudo`. Usa loop próprio sobre `AsyncFd<ei::Context>` (evitando bug de lost-wakeup do `reis 0.6.1`), timestamps `CLOCK_MONOTONIC`, e task em background que responde `Ping`, mantém `latest_serial` sincronizado com `ei_keyboard.modifiers` e aguarda `depressed_mods == 0`. *(AT-SPI2 descartado na Fase 1; Plano B `ydotool` não necessário.)* |
 | **Gerenciador de Clipboard** | Rust (`ashpd::desktop::clipboard` — `org.freedesktop.portal.Clipboard`) | Acoplado à sessão `RemoteDesktop` (**zero roubo de foco** no GNOME Mutter, substituindo `wl-clipboard` no fluxo principal). Detecta seleção vazia via ausência de `SelectionOwnerChanged`, lê seleção via `SelectionRead`, escreve resultado via `SetSelection`/`SelectionWrite`, confirma leitura pelo app alvo via `SelectionTransfer` antes de restaurar o clipboard anterior, e lê do próprio buffer em RAM quando `session_is_owner == true`. |
-| **Pré/Pós-processador de Texto** | Rust puro (testável isoladamente) | Aplica limite máximo de caracteres, extrai blocos `` ```...``` `` e URLs para placeholders imutáveis (`[[QW_BLOCK_N]]`, `[[QW_URL_N]]`), valida integridade dos placeholders e de `` `inline code` `` na resposta, remove ruído de borda se aplicável e restaura conteúdo byte a byte. |
-| **Camada de Provedores IA** | Rust (`reqwest`, trait `AiProvider`) | Abstrai provedores atrás de um contrato único: (1) **OllamaProvider** (API nativa `/api/chat` com `keep_alive` e timeout); (2) **OpenAiCompatProvider** (cobre `llama-server` local em HTTP loopback e APIs externas gratuitas exigindo HTTPS). |
-| **Notificações Interativas** | Rust (`notify-rust` / D-Bus `org.freedesktop.Notifications`) | Exibe avisos discretos (sem seleção, erro, timeout, fallback clipboard) e notificações com **botão de ação explícita** (ex.: *"Ollama indisponível. Enviar para [Provedor]?"* com ações *Enviar* / *Cancelar*, e ação para restaurar original no clipboard). |
+| **Pré/Pós-processador de Texto** | Rust puro (sem `regex`, testável isoladamente) | Aplica limite máximo de caracteres Unicode, extrai blocos `` ```...``` ``/`~~~...~~~` e URLs para placeholders livres de colisão (`[[QW_BLOCK_N]]`, `[[QW_URL_N]]`), mantém `` `inline code` `` visível para o modelo e valida sua preservação byte a byte pós-resposta, normaliza NBSP/NNBSP injetados pelo modelo, rejeita placeholders corrompidos e restaura conteúdo byte a byte. |
+| **Camada de Provedores IA** | Rust (`reqwest` + `native-tls`, `serde_json`, `tokio-util`, trait `AiProvider`) | Abstrai provedores atrás de `AiProvider` + `run_transform_pipeline`. Na Fase 3 implementa **`OpenAiCompatProvider`** (`/chat/completions`, fail-fast 0 retries, `CancellationToken`, sem redirects HTTP, exige `privacy_acknowledged = true` + API key no Keyring + HTTPS externo), mantendo extensibilidade para motor local futuro. |
+| **Notificações Interativas** | Rust (`notify-rust` / D-Bus `org.freedesktop.Notifications`) | Exibe avisos discretos (sem seleção, API não configurada, erro HTTP/rate-limit, timeout, fallback clipboard) e ação para restaurar o último texto original no clipboard. |
 | **Configuração e Segredos** | `quickwrite-core` (`toml`, `serde`, `url`, `oo7`) | Lê/grava `~/.config/quickwrite/config.toml` de forma não destrutiva (sem segredos; valida HTTPS em externos e loopback em HTTP local). Salva API keys **exclusivamente no GNOME Keyring** via `oo7` (Rust puro, sem `libsecret-dev`) atrás de trait `SecretStore`; salva `restore_token` em `~/.local/state/quickwrite/restore_token` (`0600`). |
 | **Tray e Instância Única** | `quickwrite-daemon` (`ksni` + Unix socket `$XDG_RUNTIME_DIR/quickwrite.sock`) | Ícone "Q" na barra superior via D-Bus StatusNotifierItem puro (zero GTK/WebKit) com status e menu (*Abrir Configurações*, *Sair*). Uma 2ª invocação de `quickwrite` sinaliza o daemon via socket `0600` para abrir Configurações e encerra imediatamente. |
 | **UI de Configurações sob demanda** | `src-tauri/` (`quickwrite-settings`: Tauri 2 + `tauri-plugin-single-instance` + React/TypeScript) | Subprocesso lançado pelo daemon apenas ao abrir Configurações; ao fechar no `X`, o processo encerra totalmente devolvendo 100% da memória WebKitGTK/GPU ao sistema operacional. |
@@ -75,43 +75,38 @@ sequenceDiagram
     participant GS as Portal GlobalShortcuts
     participant QW as QuickWrite Core (Rust)
     participant RD as Portal RemoteDesktop + Clipboard
-    participant AI as Ollama Local (127.0.0.1)
+    participant AI as API OpenAI-compatible (HTTPS / Groq)
 
     U->>GS: Aciona atalho (ex.: Traduzir PT→EN)
     GS->>QW: Sinal Activated(translate_pt_en)
-    QW->>QW: Verifica lock (sem operação em andamento)
+    QW->>QW: Verifica lock + privacy_acknowledged + API key no Keyring
     QW->>RD: Salva clipboard atual (texto) + captura seleção
     alt Nenhum texto selecionado
         QW->>U: Notificação discreta ("Nenhum texto selecionado")
     else Texto capturado (dentro do limite de chars)
         QW->>QW: Guarda original em RAM + Mascara blocos ``` e URLs
         QW->>U: Atualiza ícone tray ("Processando...")
-        QW->>AI: POST /api/chat (system prompt estrito + texto mascarado + keep_alive)
+        QW->>AI: POST /chat/completions (HTTPS, system prompt estrito + <text>...</text>)
         AI-->>QW: Texto transformado
-        QW->>QW: Valida placeholders + restaura ``` e URLs byte a byte
+        QW->>QW: Valida placeholders e `inline code` + restaura ``` e URLs byte a byte
         alt Foco preservado e app não é terminal
             QW->>RD: Escreve resultado no clipboard + injeta Ctrl+V
-            QW->>RD: Aguarda delay seguro + restaura clipboard anterior (texto)
+            QW->>RD: Aguarda SelectionTransfer + restaura clipboard anterior (texto)
         else Foco mudou ou colagem indisponível
             QW->>RD: Mantém resultado no clipboard
             QW->>U: Notificação ("Resultado pronto no clipboard — cole com Ctrl+V")
         end
-        QW->>U: Restaura ícone tray (Idle)
+        QW->>U: Restaura ícone tray (Pronto)
     end
 ```
 
-### 3.2 Fluxo de falha do motor local com consentimento explícito para API externa
+### 3.2 Fluxo de bloqueio, erros e fail-fast na API
 
-1. Orquestrador tenta chamar o provedor local configurado (`Ollama` em `127.0.0.1`).
-2. Ocorre falha de conexão (Ollama parado), erro de inferência ou timeout.
-3. O texto original no aplicativo permanece **intacto**.
-4. Se **não** houver API externa cadastrada: exibe notificação de erro informando o motivo (ex.: *"Ollama não está em execução"*).
-5. Se **houver** API externa cadastrada: exibe notificação interativa perguntando explicitamente: *"Motor local indisponível. Enviar texto para `<nome_provedor>` (nuvem)?"* com botões **[Enviar via nuvem]** e **[Cancelar]**.
-6. Se o usuário cancelar ou ignorar (expiração): nada sai da máquina.
-7. Se o usuário clicar em **[Enviar via nuvem]**:
-   - Envia o texto já mascarado via **HTTPS** para o provedor cadastrado;
-   - Ao receber a resposta, valida e restaura placeholders;
-   - Como o clique na notificação pode ter alterado o foco/seleção da janela original, entrega o resultado de forma segura no **clipboard** + notificação de conclusão (ou substitui apenas se foco/seleção continuarem comprovadamente íntegros).
+1. Antes de qualquer tráfego de rede, o `OpenAiCompatProvider` verifica `privacy_acknowledged == true`, política de URL (`https://` para hosts externos) e existência de `provider_api_key` no GNOME Keyring (`oo7`). Se algum pré-requisito faltar, aborta localmente sem enviar dados e avisa o usuário.
+2. Em caso de erro HTTP (`401`/`403` autenticação, `404` modelo inválido, `429` rate limit com `Retry-After`, `5xx` servidor), falha de rede, timeout (`timeout_ms`), cancelamento (`CancellationToken`), resposta truncada (`finish_reason: "length"`), resposta vazia ou corrupção de placeholder/`` `inline code` ``:
+   - Política **fail-fast (0 retries automáticos)**;
+   - O texto original no aplicativo permanece **intacto**;
+   - O erro é classificado em `ProviderError`/`PipelineError` sanitizado (sem corpo HTTP, texto do usuário ou credencial) e exibido em notificação acionável.
 
 ### 3.3 Fluxo seguro para Terminais (`ptyxis` / `gnome-terminal`)
 
@@ -127,7 +122,9 @@ sequenceDiagram
 TransformRequest {
     operation: Operation (TranslatePtEn | FixPt | ImprovePrompt),
     masked_text: String,
+    placeholder_prefix: String,
     timeout_ms: u64,
+    cancel_token: CancellationToken,
 }
 
 TransformResponse {
@@ -137,13 +134,12 @@ TransformResponse {
     model_id: String,
 }
 ```
-- **Regra de validação de endpoint:** URLs com esquema `http://` são permitidas **somente** para `127.0.0.1`, `localhost` ou `::1`. Qualquer host externo exige `https://`.
+- **Regra de validação de endpoint:** URLs com esquema `http://` são permitidas **somente** para `127.0.0.1`, `localhost` ou `[::1]`. Qualquer host externo exige `https://`. URLs com credenciais embutidas (`user:pass@host`) são sempre bloqueadas.
 
 ### 4.2 Estrutura de configuração (`~/.config/quickwrite/config.toml`)
 - `shortcuts`: mapeamento de IDs das 3 operações (e modo clipboard explícito, se aplicável) e triggers preferenciais para o portal.
-- `limits`: `max_chars` (padrão `8000`), `timeout_ms` (padrão `15000`), `clipboard_restore_delay_ms`.
-- `local_provider`: `kind` (`ollama` | `openai_compat`), `base_url` (`http://127.0.0.1:11434`), `model`, `keep_alive` (`"5m"`).
-- `external_provider`: `enabled` (`false` por padrão), `name`, `base_url` (HTTPS obrigatório), `model`, `privacy_acknowledged` (`bool`). *(Chave de API **não** fica neste arquivo — reside no GNOME Keyring.)*
+- `limits`: `max_chars` (padrão `8000`), `timeout_ms` (padrão `15000`), `clipboard_restore_delay_ms` (padrão `80`).
+- `provider`: `kind` (`"openai_compat"`, extensível no futuro), `name` (`"Groq"`), `base_url` (`"https://api.groq.com/openai/v1"`), `model` (`"openai/gpt-oss-120b"`), `privacy_acknowledged` (`false` por padrão). *(Chave de API `provider_api_key` **não** fica neste arquivo — reside exclusivamente no GNOME Keyring via `oo7`.)*
 - `behavior`: `restore_clipboard` (`true`), `autostart` (`false`).
 
 ---

@@ -1,0 +1,129 @@
+[
+  {
+    "id": "tr-01",
+    "operation": "translate-pt-en",
+    "expected_lang": "en",
+    "description": "Comentário técnico de PR com inline code, caminho de arquivo e flag CLI",
+    "input": "Ajustei a validacao em `crates/quickwrite-core/src/config/mod.rs` para bloquear HTTP externo e adicionei suporte a `--dry-run` no script de deploy."
+  },
+  {
+    "id": "tr-02",
+    "operation": "translate-pt-en",
+    "expected_lang": "en",
+    "description": "Relato de bug com bloco cercado Rust, URL e identificadores mistos",
+    "input": "Quando `validate_url_policy` recebe uma URL com credenciais, o `AppConfig` deveria rejeitar antes de salvar (veja https://docs.rs/reqwest/latest/reqwest/).\n\n```rust\nlet maxChars = 8_000;\nassert!(validate_url_policy(\"https://api.groq.com/openai/v1\", true).is_ok());\n```\n\nPode confirmar se `maxChars` esta sendo aplicado em UTF-8?"
+  },
+  {
+    "id": "tr-03",
+    "operation": "translate-pt-en",
+    "expected_lang": "en",
+    "description": "Prompt imperativo em PT (nao deve ser respondido, apenas traduzido)",
+    "input": "Analise o deadlock no `tokio::select!` quando o usuario cancela a requisicao, explique a causa raiz e rode `cargo clippy --workspace --all-targets -- -D warnings`."
+  },
+  {
+    "id": "tr-04",
+    "operation": "translate-pt-en",
+    "expected_lang": "en",
+    "description": "Lista Markdown com link e termos tecnicos de Wayland",
+    "input": "Resumo da investigacao no GNOME 50:\n- Substituimos `wl-clipboard` por [XDG Clipboard Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Clipboard.html).\n- A colagem agora aguarda `SelectionTransfer` antes de restaurar o texto anterior.\n- Zero roubo de foco observado no `firefox` e no `antigravity`."
+  },
+  {
+    "id": "tr-05",
+    "operation": "translate-pt-en",
+    "expected_lang": "en",
+    "description": "Mensagem informal de chat com URL contendo parenteses e comando inline",
+    "input": "Opa, da uma olhada em https://en.wikipedia.org/wiki/Rust_(programming_language) e roda `cargo test --workspace` ai na sua maquina pra ver se o bug de `restore_token` ainda acontece."
+  },
+  {
+    "id": "tr-06",
+    "operation": "translate-pt-en",
+    "expected_lang": "en",
+    "description": "Multiplos blocos cercados, URL dentro de inline code e pergunta tecnica",
+    "input": "Tentei listar os modelos rodando `curl https://api.groq.com/openai/v1/models`, mas recebi HTTP 401.\n\n```bash\ncargo run -p quickwrite-core --example benchmark -- --delay-ms 3000\n```\n\n```toml\n[provider]\nkind = \"openai_compat\"\nbase_url = \"https://api.groq.com/openai/v1\"\n```\n\nQual e o motivo mais provavel desse erro na leitura do `Oo7SecretStore`?"
+  },
+  {
+    "id": "fx-01",
+    "operation": "fix-pt",
+    "expected_lang": "pt",
+    "description": "Mensagem informal de dev com erros de acentuacao, ortografia e concordancia",
+    "input": "fala pessoal, eu ja subi a correcao no branch mas ainda precisa roda `git rebase -i` pq os commit ficaram meio baguncado."
+  },
+  {
+    "id": "fx-02",
+    "operation": "fix-pt",
+    "expected_lang": "pt",
+    "description": "Issue tecnica em PT com bloco JSON cercado, URL e flags CLI",
+    "input": "Quando compilamos com `--release` e `--locked` o retorno da API em https://console.groq.com/docs/models nao foi parseado corretamente:\n\n```json\n{\n  \"choices\": [\n    { \"message\": { \"content\": null } }\n  ]\n}\n```\n\nNos precisamos trata esse caso sem quebra o texto original do usuario."
+  },
+  {
+    "id": "fx-03",
+    "operation": "fix-pt",
+    "expected_lang": "pt",
+    "description": "Pergunta tecnica em PT com identificadores (nao deve responder, so corrigir)",
+    "input": "Pq o `UserSessionManager` chama `fetch_user_profile` duas vezes quando abrimos o arquivo `src/types/ipc.ts`?"
+  },
+  {
+    "id": "fx-04",
+    "operation": "fix-pt",
+    "expected_lang": "pt",
+    "description": "Lista Markdown em PT com erros de digitacao e varios trechos inline",
+    "input": "Checklist antes de fecha a tarefa:\n- conferi se `config.toml` nao contem nenhuma chave de API\n- valida permissao `0600` no arquivo `restore_token`\n- garantir que os logs tem no maximo 5 arquivos rotacionado"
+  },
+  {
+    "id": "fx-05",
+    "operation": "fix-pt",
+    "expected_lang": "pt",
+    "description": "Frase curta informal de chat digitada as pressas",
+    "input": "agente nao conseguiu subi a build pq o servico caiu ontem a noite, vo tenta dnv dps do almoco."
+  },
+  {
+    "id": "fx-06",
+    "operation": "fix-pt",
+    "expected_lang": "pt",
+    "description": "Texto em PT mencionando literalmente [[QW_BLOCK_0]] junto de bloco cercado e URL",
+    "input": "Se o usuario escrever [[QW_BLOCK_0]] no texto, o algoritmo precisa escolhe outro prefixo antes de protege https://example.com/docs e o bloco abaixo:\n\n```sh\necho \"sem colisao\"\n```\n\nAssim nao ocorre nenhum erro de substituicao."
+  },
+  {
+    "id": "ip-01",
+    "operation": "improve-prompt",
+    "expected_lang": "pt",
+    "description": "Prompt baguncado em PT (deve permanecer em PT, enxuto, sem inventar requisitos)",
+    "input": "olha esse arquivo `src/auth/token.rs` ta meio confuso a funcao `refresh_access_token` quero q vc refatore ela pra ficar mais facil de ler e testar sem mudar o comportamento atual e depois roda os testes com `--nocapture` pra mim ver se passou"
+  },
+  {
+    "id": "ip-02",
+    "operation": "improve-prompt",
+    "expected_lang": "pt",
+    "description": "Prompt em PT com bloco SQL cercado e URL (deve manter PT e nao executar)",
+    "input": "essa query ta lenta demais em producao da uma olhada na doc https://postgresql.org/docs/current/indexes.html e me diz qual indice ajuda aqui sem criar tabela nova:\n\n```sql\nSELECT id, created_at FROM audit_events WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 50;\n```"
+  },
+  {
+    "id": "ip-03",
+    "operation": "improve-prompt",
+    "expected_lang": "en",
+    "description": "Rough English prompt with typos (must stay English, lean, no invented requirements)",
+    "input": "pls write unit tests for `OpenAiCompatProvider` testing timeout and `CancellationToken` cancelation using a local mock server, dont add new crates and keep tests fast"
+  },
+  {
+    "id": "ip-04",
+    "operation": "improve-prompt",
+    "expected_lang": "pt",
+    "description": "Prompt em lista Markdown em PT (deve manter PT e lista)",
+    "input": "preciso ajustar `src/App.tsx`:\n- mostrar o nome do provedor configurado\n- mostrar se `privacy_acknowledged` esta ativo\n- rodar `pnpm typecheck` no final e nao mexer no CSS"
+  },
+  {
+    "id": "ip-05",
+    "operation": "improve-prompt",
+    "expected_lang": "en",
+    "description": "English prompt with fenced TypeScript snippet and Markdown link (must stay English)",
+    "input": "check why dev proxy fails using [Vite](https://vite.dev/config/) docs, heres my current config snippet, tell me only the minimal fix needed:\n\n```ts\nexport default defineConfig({\n  server: { port: 1420, strictPort: true }\n});\n```"
+  },
+  {
+    "id": "ip-06",
+    "operation": "improve-prompt",
+    "expected_lang": "pt",
+    "description": "Prompt bem curto em PT (testa melhoria cirurgica sem inflar nem inventar personas)",
+    "input": "faz um script bash q limpa logs velhos de `/var/log/app` mantendo so os ultimos 5 arquivos e imprime qtos removeu"
+  }
+]
+

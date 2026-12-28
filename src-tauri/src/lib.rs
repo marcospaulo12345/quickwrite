@@ -56,8 +56,10 @@ fn get_foundation_status(state: State<'_, SettingsAppState>) -> Result<Foundatio
 
     let status = if loaded.warning.is_some() {
         AppStatus::ConfigWarning
+    } else if !loaded.config.provider.is_ready_for_requests() {
+        AppStatus::NotConfigured
     } else {
-        AppStatus::IdleLocal
+        AppStatus::Ready
     };
 
     Ok(FoundationStatus {

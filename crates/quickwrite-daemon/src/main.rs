@@ -49,6 +49,14 @@ async fn main() -> ExitCode {
             "loaded fallback defaults due to invalid config file"
         );
         AppStatus::ConfigWarning
+    } else if !loaded_config.config.provider.is_ready_for_requests() {
+        tracing::info!(
+            target: "quickwrite::config",
+            path = %loaded_config.path.display(),
+            created_default = loaded_config.created_default,
+            "configuration loaded (provider not yet acknowledged/configured)"
+        );
+        AppStatus::NotConfigured
     } else {
         tracing::info!(
             target: "quickwrite::config",
@@ -56,7 +64,7 @@ async fn main() -> ExitCode {
             created_default = loaded_config.created_default,
             "configuration loaded"
         );
-        AppStatus::IdleLocal
+        AppStatus::Ready
     };
 
     let listener = match bind_daemon_socket(&socket_path) {

@@ -8,8 +8,7 @@ use thiserror::Error;
 
 use crate::config::APP_ID;
 
-#[allow(dead_code)]
-pub const EXTERNAL_API_KEY_NAME: &str = "external_provider_api_key";
+pub const PROVIDER_API_KEY_NAME: &str = "provider_api_key";
 
 #[derive(Debug, Error)]
 pub enum SecretError {
@@ -198,19 +197,19 @@ mod tests {
     #[tokio::test]
     async fn roundtrips_and_deletes_secrets_in_memory() {
         let store = InMemorySecretStore::default();
-        assert_eq!(store.get_secret(EXTERNAL_API_KEY_NAME).await.unwrap(), None);
+        assert_eq!(store.get_secret(PROVIDER_API_KEY_NAME).await.unwrap(), None);
 
         store
-            .set_secret(EXTERNAL_API_KEY_NAME, "gsk_test_12345")
+            .set_secret(PROVIDER_API_KEY_NAME, "gsk_test_12345")
             .await
             .unwrap();
         assert_eq!(
-            store.get_secret(EXTERNAL_API_KEY_NAME).await.unwrap(),
+            store.get_secret(PROVIDER_API_KEY_NAME).await.unwrap(),
             Some("gsk_test_12345".to_owned())
         );
 
-        store.delete_secret(EXTERNAL_API_KEY_NAME).await.unwrap();
-        assert_eq!(store.get_secret(EXTERNAL_API_KEY_NAME).await.unwrap(), None);
+        store.delete_secret(PROVIDER_API_KEY_NAME).await.unwrap();
+        assert_eq!(store.get_secret(PROVIDER_API_KEY_NAME).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -221,7 +220,7 @@ mod tests {
             Err(SecretError::EmptyKey)
         ));
         assert!(matches!(
-            store.set_secret(EXTERNAL_API_KEY_NAME, "").await,
+            store.set_secret(PROVIDER_API_KEY_NAME, "").await,
             Err(SecretError::EmptyValue)
         ));
     }
